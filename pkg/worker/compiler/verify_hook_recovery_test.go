@@ -31,16 +31,16 @@ func TestVerifyHookDelayedRecovery(t *testing.T) {
 	withRegisteredOps(t, op.(coreops.RegisterableOp))
 	source, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
 	require.NoError(t, err)
-	for _, mode := range []string{"success", "command-timeout", "command-failure", "missing-evidence", "legacy-state-timeout"} {
+	for _, mode := range []string{"success", "command-timeout", "command-failure", "missing-evidence", "matrix-failure", "matrix-missing-evidence", "legacy-state-timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rec, err := recipe.LoadRecipeFromString(source)
 				require.NoError(t, err)
 				machine := rec.RecipeImpl.(*recipe.RecipeState)
 				require.Zero(t, machine.Timeout)
-				states := []string{"check_environment", "check_modules", "test_integration", "check_skills", "summarize"}
-				budgets := []string{"2m", "5m", "120m", "5m", "2m"}
-				logs := []string{"environment.log", "modules.log", "tests.log", "skills.log", "summary.md"}
+				states := []string{"test_ubuntu_arm64", "test_ubuntu_amd64", "test_macos_arm64", "check_environment", "check_modules", "test_integration", "check_skills", "summarize"}
+				budgets := []string{"60m", "60m", "60m", "2m", "5m", "120m", "5m", "2m"}
+				logs := []string{"ubuntu-arm64.log", "ubuntu-amd64.log", "macos-arm64.log", "environment.log", "modules.log", "tests.log", "skills.log", "summary.md"}
 				for i, name := range states {
 					node := machine.States.States[name].NodeImpl.(*recipe.NodeOp)
 					require.Zero(t, node.Timeout, name)
@@ -67,7 +67,7 @@ func TestVerifyHookDelayedRecovery(t *testing.T) {
 				require.NoError(t, err)
 				for i, name := range states {
 					out := probeRun(t, rt, key, worker)
-					if mode == "legacy-state-timeout" && i == 2 {
+					if mode == "legacy-state-timeout" && name == "test_integration" {
 						require.Equal(t, jobworkflow.JobRunFailed, out.Status)
 						var timeout jobdb.TimeoutError
 						require.ErrorAs(t, out.JobError, &timeout)
@@ -92,16 +92,28 @@ func TestVerifyHookDelayedRecovery(t *testing.T) {
 							want = "failed"
 						}
 						require.Equal(t, want, env["VERDICT"])
+						if mode == "matrix-failure" || mode == "matrix-missing-evidence" {
+							require.Equal(t, "passed", env["RESULT_4"])
+							require.Equal(t, "passed", env["RESULT_6"])
+							if mode == "matrix-failure" {
+								require.Equal(t, "failed", env["RESULT_5"])
+							} else {
+								require.Equal(t, "failed (missing ubuntu-amd64.log)", env["RESULT_5"])
+							}
+						}
 					}
 					result := map[string]any{"success": true, "exit_code": 0, "timed_out": false, "error_message": "", "stdout": "Recorded check result"}
 					if name == "check_modules" && (mode == "command-timeout" || mode == "command-failure") {
 						result["success"], result["exit_code"] = false, -1
 						result["timed_out"] = mode == "command-timeout"
 					}
+					if mode == "matrix-failure" && name == "test_ubuntu_amd64" {
+						result["success"], result["exit_code"] = false, 1
+					}
 					envelope, err := coretask.NewOutputEnvelope(coretask.OutputKindActivityInvocationOutput, workerops.ActivityInvocationOutput{OpOutput: result, GitResult: git})
 					require.NoError(t, err)
 					var artifacts []jobdb.Artifact
-					if mode != "missing-evidence" || name != "check_modules" {
+					if !(mode == "missing-evidence" && name == "check_modules") && !(mode == "matrix-missing-evidence" && name == "test_ubuntu_amd64") {
 						artifacts = append(artifacts, jobdb.NewArtifactFromBytes(logs[i], []byte("recorded fixture evidence\n")))
 					}
 					time.Sleep(23 * time.Second)
@@ -132,9 +144,9 @@ func TestVerifyHookDelayedRecovery(t *testing.T) {
 				require.NoError(t, err)
 				tasks, err := swfutil.ExecutionTasks(run)
 				require.NoError(t, err)
-				require.Len(t, tasks, 5, "recovery must reuse all five accepted commands")
+				require.Len(t, tasks, len(states), "recovery must reuse all accepted commands")
 				require.NoError(t, probeReplay(t, rt, key, worker))
-				t.Logf("five accepted commands recovered beyond former state deadlines; verdict=%s; replay passed", want)
+				t.Logf("accepted commands recovered beyond former state deadlines; verdict=%s; replay passed", want)
 			})
 		})
 	}

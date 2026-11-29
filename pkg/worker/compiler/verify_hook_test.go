@@ -25,8 +25,8 @@ func TestVerifyHookCancellation(t *testing.T) {
 	require.NoError(t, err)
 	r, err := recipe.LoadRecipeFromString(data)
 	require.NoError(t, err)
-	for stop := 0; stop < 5; stop++ {
-		t.Run([]string{"environment", "modules", "integration", "skills", "summary"}[stop], func(t *testing.T) {
+	for stop, name := range []string{"ubuntu-arm64", "ubuntu-amd64", "macos-arm64", "environment", "modules", "integration", "skills", "summary"} {
+		t.Run(name, func(t *testing.T) {
 			jobCtx, gitCtx := GenerateTestContext()
 			script := &catchScriptedJobContext{jobKey: jobdb.JobKey{TenantId: "tenant", JobId: "verify-cancel"}}
 			for i := 0; i < stop; i++ {
@@ -57,10 +57,11 @@ func TestVerifyHookReport(t *testing.T) {
 	require.NoError(t, os.Mkdir(outbox, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(inbox, "environment.log"), []byte("Go 1.26.1\nNode v24.0.0\nOptional Docker absent\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(inbox, "tests.log"), []byte(strings.Repeat("large output\n", 10000)+"--- SKIP: TestDocker (0.00s)\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(inbox, "ubuntu-amd64.log"), []byte(`{"Action":"skip","Test":"TestOptionalAMD64"}`+"\n"), 0600))
 	cmd := exec.Command("bash", "-c", node.Inputs["run"].(string))
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "INBOX="+inbox, "OUTBOX="+outbox, "CANDIDATE=candidate; $(touch never-execute)", "BASE=base", "VERDICT=failed")
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 7; i++ {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("RESULT_%d=failed", i), fmt.Sprintf("DETAIL_%d={\"success\":false}", i))
 	}
 	stdout, err := cmd.CombinedOutput()
@@ -68,11 +69,77 @@ func TestVerifyHookReport(t *testing.T) {
 	require.LessOrEqual(t, len(stdout), 8192)
 	report, err := os.ReadFile(filepath.Join(outbox, "summary.md"))
 	require.NoError(t, err)
-	for _, text := range []string{"candidate; $(touch never-execute)", "Go 1.26.1", "Node v24.0.0", "--- SKIP: TestDocker", "Evidence unavailable: modules.log", "Evidence unavailable: skills.log", "does not certify the GitHub matrix"} {
+	for _, text := range []string{"candidate; $(touch never-execute)", "Go 1.26.1", "Node v24.0.0", "--- SKIP: TestDocker", "TestOptionalAMD64", "Evidence unavailable: modules.log", "Evidence unavailable: skills.log", "Evidence unavailable: macos-arm64.log"} {
 		require.Contains(t, string(report), text)
 	}
 	_, err = os.Stat(filepath.Join(root, "never-execute"))
 	require.True(t, os.IsNotExist(err), "candidate input must be treated as data")
+}
+
+func TestVerifyHookScratchCleanup(t *testing.T) {
+	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
+	require.NoError(t, err)
+	rec, err := recipe.LoadRecipeFromString(data)
+	require.NoError(t, err)
+	states := rec.RecipeImpl.(*recipe.RecipeState).States.States
+	const trapLine = `trap "$VERIFY_CLEANUP" EXIT`
+	var cleanup string
+	for _, name := range []string{"test_ubuntu_arm64", "test_ubuntu_amd64", "test_macos_arm64", "check_modules", "test_integration", "check_skills"} {
+		inputs := states[name].Node.NodeImpl.(*recipe.NodeOp).Inputs
+		require.Contains(t, inputs["run"], trapLine, name)
+		trap := inputs["env"].(map[string]any)["VERIFY_CLEANUP"].(string)
+		require.NotEmpty(t, trap, name)
+		if cleanup == "" {
+			cleanup = trap
+		}
+		require.Equal(t, cleanup, trap, name)
+	}
+	for _, test := range []struct {
+		name        string
+		command     string
+		cleanupFail bool
+		exitCode    int
+	}{
+		{"success", "true", false, 0},
+		{"suite failure", "exit 42", false, 42},
+		{"cleanup failure", "true", true, 1},
+		{"both fail", "exit 42", true, 42},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			scratch := filepath.Join(root, "scratch")
+			module := filepath.Join(scratch, "go-mod", "module@v1")
+			outside := filepath.Join(root, "outside")
+			require.NoError(t, os.MkdirAll(module, 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(module, "go.mod"), []byte("test"), 0444))
+			require.NoError(t, os.Chmod(module, 0555))
+			t.Cleanup(func() { _ = os.Chmod(module, 0755) })
+			require.NoError(t, os.Mkdir(outside, 0500))
+			require.NoError(t, os.Symlink(outside, filepath.Join(scratch, "outside")))
+			script := "set -eu\n" + trapLine + "\n" + test.command
+			if test.cleanupFail {
+				script = "find() { return 99; }\n" + script
+			}
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Env = append(os.Environ(), "scratch="+scratch, "VERIFY_CLEANUP="+cleanup)
+			out, err := cmd.CombinedOutput()
+			if test.exitCode == 0 {
+				require.NoError(t, err, string(out))
+			} else {
+				var exit *exec.ExitError
+				require.ErrorAs(t, err, &exit, string(out))
+				require.Equal(t, test.exitCode, exit.ExitCode(), string(out))
+			}
+			if test.cleanupFail {
+				require.Contains(t, string(out), "Could not clean verification scratch directory")
+			} else {
+				require.NoDirExists(t, scratch)
+			}
+			info, err := os.Stat(outside)
+			require.NoError(t, err)
+			require.Zero(t, info.Mode().Perm()&0200)
+		})
+	}
 }
 
 func TestVerifyHookSubmissionEnvironmentAndGate(t *testing.T) {
@@ -122,7 +189,6 @@ func TestVerifyHookSubmissionEnvironmentAndGate(t *testing.T) {
 		{name: "parentage-gate", failGate: "TestLeaseParentage"},
 		{name: "parallel-gate", failGate: "^TestParallel(LaunchErrorClassification"},
 		{name: "response-legacy-isolation-gate", failGate: "TestResponsePersistenceLegacyIsolation"},
-		{name: "full-suite", failGate: "-tags=integration -p 2"},
 		{name: "missing-wait-help", missingWaitGoal: true},
 		{name: "missing-compiler-readiness", missingCompilerReadiness: true},
 	} {
@@ -224,8 +290,6 @@ if [ "$1" = build ]; then
 fi
 if [[ "$*" == *standalone-squash-history.test.json* ]]; then
   test "$GIT_TEMPLATE_DIR" = "$PWD/pkg/recipetest/testdata/native-scenarios/standalone-squash-template"
-elif [[ "$*" == *"-tags=integration -p 2"* ]]; then
-  test -z "${GIT_TEMPLATE_DIR+x}"
 fi
 if [[ "$*" == *'test run --file testdata/repros/native-response-persistence/unexpected-error.test.yaml'* ]]; then
   test "${@: -2:1}" = --out-dir
@@ -252,6 +316,7 @@ fi
 			cmd := exec.Command("bash", "-c", node.Inputs["run"].(string))
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "OUTBOX="+outbox, "COMMANDS="+commands, "FAIL_GATE="+fixture.failGate, fmt.Sprintf("MISSING_WAIT_GOAL=%t", fixture.missingWaitGoal), fmt.Sprintf("MISSING_COMPILER_READINESS=%t", fixture.missingCompilerReadiness), "C2J_CURRENT_JOB_ID=live", "C2J_CHILD_JOB_TOKEN=live", "C2J_WORKSPACE_ROOT=live", "C2J_JOBDB=embed:///", "C2J_TENANT_ID=live", "C2J_OBJECT_OUTBOX=live", "C2J_TEST_SUBMIT_BINARY=/stale/c2j", "C2J_REQUIRE_EXECUTION_BASE_CATALOG=true")
+			cmd.Env = append(cmd.Env, "VERIFY_CLEANUP="+node.Inputs["env"].(map[string]any)["VERIFY_CLEANUP"].(string))
 			cmd.Env = append(cmd.Env, "HISTORY_GATE_EVENTS="+historyEvents, "CATALOG_GATE_EVENTS="+catalogEvents, "CLONE_GATE_EVENTS="+cloneEvents)
 			out, err := cmd.CombinedOutput()
 			log, logErr := os.ReadFile(filepath.Join(outbox, "tests.log"))
@@ -373,10 +438,7 @@ fi
 					}
 				}
 			}
-			if fixture.failGate == "-tags=integration -p 2" {
-				require.Contains(t, string(raw), "go test -count=1 -json -tags=integration -p 2 -timeout=30m ./...\n")
-				require.NotContains(t, string(raw), "c2j submit --help\n", "full-suite failure must stop verification before the final help check")
-			} else if fixture.failGate == "TestLeaseParentage" {
+			if fixture.failGate == "TestLeaseParentage" {
 				require.Contains(t, string(raw), "go build -mod=readonly -o ")
 				require.NotContains(t, string(raw), "./internal/pathutil")
 				require.NotContains(t, string(raw), "./internal/retirementcheck")
@@ -409,7 +471,7 @@ fi
 				require.Contains(t, string(raw), "go test -count=1 -v -timeout=10m ./internal/pathutil ./internal/portability ./pkg/shellcmd ./pkg/toolenv")
 				require.Contains(t, string(raw), "go test -count=1 -v -timeout=10m ./pkg/worker/compiler -run ^TestRealRepositoryNativePackages$")
 				require.Contains(t, string(raw), "./pkg/git/squashrebasemerge ./pkg/worker/compiler -run ^TestStandaloneSquash")
-				require.Contains(t, string(raw), "go test -count=1 -json -tags=integration -p 2 -timeout=30m ./...\n")
+				require.NotContains(t, string(raw), "-tags=integration -p 2", "the matrix owns the full suite")
 				require.Contains(t, string(raw), "TestWorkspaceDiff|ExampleWorkspaceDiff")
 				require.Contains(t, string(raw), "go build -buildvcs=false -o ")
 				require.Contains(t, string(raw), "c2j submit --help\n")

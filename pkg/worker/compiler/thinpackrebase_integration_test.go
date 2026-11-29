@@ -567,9 +567,9 @@ func TestReplaySelectionPersistenceFailureRetainsPriorPair(t *testing.T) {
 						repo, base, incorporated, target := replayFixture(t, mode)
 						realGit, err := exec.LookPath("git")
 						require.NoError(t, err)
-						marker, shim := filepath.Join(t.TempDir(), "worktree"), t.TempDir()
+						worktreeAlias, shim := filepath.Join(t.TempDir(), "worktree"), t.TempDir()
 						script := `#!/bin/sh
-if test -f "$C2J_REPLAY_MARKER" && test "$(cat "$C2J_REPLAY_MARKER")" = "$PWD"; then
+if test . -ef "$C2J_REPLAY_WORKTREE"; then
  case "$C2J_REPLAY_FAILURE:$1:$2" in
   pack:bundle:create|diff:diff:--unified=10) echo "injected replay $C2J_REPLAY_FAILURE failure" >&2; exit 73;;
  esac
@@ -577,7 +577,7 @@ fi
 exec "$C2J_REPLAY_GIT" "$@"
 `
 						require.NoError(t, os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0755))
-						t.Setenv("C2J_REPLAY_MARKER", marker)
+						t.Setenv("C2J_REPLAY_WORKTREE", worktreeAlias)
 						t.Setenv("C2J_REPLAY_FAILURE", failure)
 						t.Setenv("C2J_REPLAY_GIT", realGit)
 						t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -589,7 +589,7 @@ exec "$C2J_REPLAY_GIT" "$@"
 							}
 							result, err := native(d, ctx, input)
 							if err == nil {
-								require.NoError(t, os.WriteFile(marker, []byte(d.WorktreePath()), 0600))
+								require.NoError(t, os.Symlink(d.WorktreePath(), worktreeAlias))
 							}
 							return result, err
 						}}

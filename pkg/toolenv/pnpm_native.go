@@ -260,8 +260,12 @@ func pnpmLauncherNamesTarget(body []byte, bin, target string) bool {
 	if err != nil {
 		return false
 	}
-	for _, path := range []string{target, resolved} {
-		rel, err := filepath.Rel(bin, path)
+	resolvedBin, err := filepath.EvalSymlinks(bin)
+	if err != nil {
+		return false
+	}
+	for _, paths := range [][2]string{{bin, target}, {resolvedBin, resolved}} {
+		rel, err := filepath.Rel(paths[0], paths[1])
 		if err != nil || strings.ContainsAny(rel, "'\"$`\n\r") {
 			continue
 		}

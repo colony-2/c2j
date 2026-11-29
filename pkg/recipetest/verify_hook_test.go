@@ -12,6 +12,7 @@ import (
 	"github.com/colony-2/c2j/pkg/recipe"
 	"github.com/colony-2/c2j/pkg/worker/commandop"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestPnpmVerifyHook(t *testing.T) {
@@ -28,14 +29,35 @@ func TestPnpmVerifyHook(t *testing.T) {
 	require.NoError(t, err)
 	rec, err := recipe.LoadRecipeFromString(body)
 	require.NoError(t, err)
-	require.NotNil(t, rec.GetMetadata().Execution)
-	require.NotNil(t, rec.GetMetadata().Execution.Base)
-	require.Equal(t, "ubuntu-26.04-arm64", *rec.GetMetadata().Execution.Base)
+	metadata := rec.GetMetadata()
+	require.Nil(t, metadata.Execution)
+	require.NotNil(t, metadata.ExecutionNeeds)
+	require.Equal(t, "ubuntu*arm64", metadata.ExecutionNeeds.Base)
+	var testPackages []string
+	machine := rec.RecipeImpl.(*recipe.RecipeState)
+	for name, base := range map[string]string{
+		"test_ubuntu_arm64": "ubuntu*arm64",
+		"test_ubuntu_amd64": "ubuntu*amd64",
+		"test_macos_arm64":  "macos*arm64",
+	} {
+		node, ok := machine.States.States[name].NodeImpl.(*recipe.NodeOp)
+		require.True(t, ok, name)
+		require.NotNil(t, node.ExecutionNeeds, name)
+		require.Equal(t, base, node.ExecutionNeeds.Base, name)
+		require.Len(t, node.ExecutionNeeds.Packages, 4, name)
+		if testPackages == nil {
+			testPackages = node.ExecutionNeeds.Packages
+		}
+		require.Equal(t, testPackages, node.ExecutionNeeds.Packages, name)
+		node.ExecutionNeeds = nil
+	}
+	fixtureRecipe, err := yaml.Marshal(rec)
+	require.NoError(t, err)
 	for _, c := range suite.Cases {
 		t.Run(c.ID, func(t *testing.T) {
 			// The suite doubles the large commands. Synthetic allocation permits
 			// reporting/control-flow checks without asserting real arm64 execution.
-			result := RunCase(context.Background(), HarnessOptions{FixtureRoot: root, WorkRoot: t.TempDir()}, "verify-hook", TargetRecipe{Mode: "inline_recipe", Format: "yaml", Content: string(body)}, c, ExecutionOptions{Timeout: "20s"})
+			result := RunCase(context.Background(), HarnessOptions{FixtureRoot: root, WorkRoot: t.TempDir()}, "verify-hook", TargetRecipe{Mode: "inline_recipe", Format: "yaml", Content: string(fixtureRecipe)}, c, ExecutionOptions{Timeout: "20s"})
 			require.Equal(t, "passed", result.Status, result.FailureReason)
 		})
 	}

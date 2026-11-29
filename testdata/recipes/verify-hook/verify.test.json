@@ -19,6 +19,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -124,11 +127,11 @@
         },
         {
           "type": "cel_true",
-          "expr": "outputs.artifact_refs.size() == 5 && outputs.artifact_refs[\"tests.log\"].name == \"tests.log\""
+          "expr": "outputs.artifact_refs.size() == 8 && outputs.artifact_refs[\"tests.log\"].name == \"tests.log\""
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 5 && calls.all(c, c.inputs.capture_diagnostics == \"always\")"
+          "expr": "calls.size() == 8 && calls.all(c, c.inputs.capture_diagnostics == \"always\")"
         },
         {
           "type": "op_input_equals",
@@ -166,7 +169,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.filter(c, c.node_path == \"c2j-build-verify/test_integration/test_integration\")[0].inputs.run.contains(\"go test -count=1 -json -tags=integration -p 2 -timeout=30m ./...\")"
+          "expr": "calls.filter(c, c.node_path.contains(\"/test_ubuntu_\") || c.node_path.contains(\"/test_macos_\")).all(c, c.inputs.run.contains(\"go test -count=1 -json -tags=integration -p 2 -timeout=30m ./...\"))"
         },
         {
           "type": "cel_true",
@@ -264,6 +267,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -369,7 +375,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 5"
+          "expr": "calls.size() == 8"
         }
       ]
     },
@@ -391,6 +397,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -496,7 +505,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 5 && calls[3].outputs.success == true && calls[4].inputs.env.RESULT_2 == \"failed\" && calls[4].inputs.env.RESULT_3 == \"passed\" && calls[4].inputs.env.VERDICT == \"failed\""
+          "expr": "calls.size() == 8 && calls[6].outputs.success == true && calls[7].inputs.env.RESULT_2 == \"failed\" && calls[7].inputs.env.RESULT_3 == \"passed\" && calls[7].inputs.env.VERDICT == \"failed\""
         }
       ]
     },
@@ -518,6 +527,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -623,7 +635,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 5"
+          "expr": "calls.size() == 8"
         }
       ]
     },
@@ -645,6 +657,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -767,6 +782,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -884,6 +902,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -1008,6 +1029,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -1070,6 +1094,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -1186,6 +1213,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -1302,6 +1332,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -1418,6 +1451,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -1539,6 +1575,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -1660,6 +1699,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -1781,6 +1823,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -1902,6 +1947,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2023,6 +2071,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2072,7 +2123,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 2 && calls[1].inputs.env.RESULT_1 == \"not run (environment gate failed)\""
+          "expr": "calls.size() == 5 && calls[4].inputs.env.RESULT_1 == \"not run (environment gate failed)\""
         }
       ]
     },
@@ -2094,6 +2145,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2139,7 +2193,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 2 && calls[1].inputs.env.RESULT_1 == \"not run (environment gate failed)\""
+          "expr": "calls.size() == 5 && calls[4].inputs.env.RESULT_1 == \"not run (environment gate failed)\""
         }
       ]
     },
@@ -2161,6 +2215,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2210,7 +2267,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 2 && calls[1].inputs.env.RESULT_1 == \"not run (environment gate failed)\""
+          "expr": "calls.size() == 5 && calls[4].inputs.env.RESULT_1 == \"not run (environment gate failed)\""
         }
       ]
     },
@@ -2232,6 +2289,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2301,6 +2361,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2407,6 +2470,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2502,7 +2568,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls[4].artifacts[\"tests.log\"].contains(\"TestDocker\")"
+          "expr": "calls[7].artifacts[\"tests.log\"].contains(\"TestDocker\")"
         }
       ]
     },
@@ -2524,6 +2590,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2624,7 +2693,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 5"
+          "expr": "calls.size() == 8"
         }
       ]
     },
@@ -2646,6 +2715,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2746,7 +2818,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 5"
+          "expr": "calls.size() == 8"
         }
       ]
     },
@@ -2873,6 +2945,9 @@
       },
       "mocks": {
         "ops": [
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_arm64/test_ubuntu_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-arm64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_ubuntu_amd64/test_ubuntu_amd64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"ubuntu-amd64.log": "fixture matrix log\n"}}},
+          {"match": {"node_path": "c2j-build-verify/test_macos_arm64/test_macos_arm64"}, "behavior": {"mode": "return", "outputs": {"success": true, "exit_code": 0, "timed_out": false}, "artifacts": {"macos-arm64.log": "fixture matrix log\n"}}},
           {
             "match": {
               "node_path": "c2j-build-verify/check_environment/check_environment"
@@ -2899,7 +2974,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.size() == 2 && calls[1].inputs.env.RESULT_1 == \"not run (environment gate failed)\""
+          "expr": "calls.size() == 5 && calls[4].inputs.env.RESULT_1 == \"not run (environment gate failed)\""
         }
       ]
     }

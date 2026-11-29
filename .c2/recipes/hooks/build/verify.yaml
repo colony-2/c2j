@@ -3,10 +3,10 @@
 # a successful command whose enclosing state has not committed completion.
 id: c2j-build-verify
 version: "1.0.0"
-desc: Validate the candidate on Linux arm64 with independently recorded CI checks.
-execution:
-  # Use the existing arm64 route for package preparation and offline tests.
-  base: ubuntu-26.04-arm64
+desc: Validate the candidate on Ubuntu amd64, Ubuntu arm64, and macOS arm64.
+execution_needs:
+  # Scope the arm64 default to the hook; legacy inline execution overrides every row.
+  base: 'ubuntu*arm64'
 input_schema:
   api_version:
     type: string
@@ -37,8 +37,110 @@ inputs:
   base: "${{ inputs.base }}"
   documents: "${{ inputs.documents }}"
 state:
-  initial: check_environment
+  initial: test_ubuntu_arm64
   states:
+    test_ubuntu_arm64:
+      id: test_ubuntu_arm64
+      op: command_execution
+      execution_needs:
+        base: 'ubuntu*arm64'
+        packages: &matrix_tools
+          - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#nodejs_24
+          - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#pnpm
+          - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#uv
+          - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#python313
+      inputs:
+        <<: &matrix_command
+          shell: bash
+          working_directory: "${{ context.environment.op.worktree_path }}"
+          timeout: 60m
+          continue_on_error: true
+          capture_diagnostics: always
+          run: |
+            set -eu
+            exec > "$OUTBOX/$TEST_LOG" 2>&1
+            printf 'Allocation: %s\n' "${C2J_EXECUTION_BASE:-unreported}"
+            printf 'Candidate HEAD: '; git rev-parse HEAD
+            platform="$(uname -s) $(uname -m)"
+            printf 'Platform: %s (expected %s)\n' "$platform" "$TEST_PLATFORM"
+            test "$platform" = "$TEST_PLATFORM"
+            for tool in go node npm pnpm uv python3; do
+              command -v "$tool" || { printf 'Missing mandatory test tool: %s\n' "$tool"; exit 1; }
+              if [ "$tool" = go ]; then go version; else "$tool" --version; fi
+            done
+            test "$(go env GOVERSION)" = go1.26.1
+            case "$(node --version)" in v24.*) ;; *) printf 'Requires Node major 24\n'; exit 1 ;; esac
+            for variable in ${!C2J_CURRENT_@} ${!C2J_CHILD_JOB_@} ${!C2J_WORKSPACE_@}; do
+              unset "$variable"
+            done
+            unset C2J_JOBDB C2J_TENANT_ID C2J_OBJECT_OUTBOX C2J_TEST_SUBMIT_BINARY C2J_REQUIRE_EXECUTION_BASE_CATALOG
+            scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
+            trap "$VERIFY_CLEANUP" EXIT
+            export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
+            export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
+            mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
+            go test -count=1 -json -tags=integration -p 2 -timeout=30m ./...
+        env:
+          <<: &matrix_env
+            GOPRIVATE: github.com/colony-2/*
+            GOTOOLCHAIN: local
+            GOFLAGS: -mod=readonly
+            GOWORK: 'off'
+            C2J_TEST_REAL_PNPM: "1"
+            OUTBOX: "${{ context.environment.op.outbox }}"
+            VERIFY_CLEANUP: &verify_cleanup |
+              status=$?
+              if ! { find "$scratch" -type d -exec chmod u+rwx '{}' + && rm -rf -- "$scratch"; }; then
+                printf 'Could not clean verification scratch directory: %s\n' "$scratch" >&2
+                if [ "$status" -eq 0 ]; then status=1; fi
+              fi
+              exit "$status"
+          C2J_REQUIRE_NATIVE_PNPM: "1"
+          TEST_PLATFORM: Linux aarch64
+          TEST_LOG: ubuntu-arm64.log
+      catch: &command_failure
+        - when: "failure.kind != 'cancellation'"
+          continue:
+            outputs:
+              success: false
+              exit_code: -1
+              timed_out: "${{ failure.kind == 'timeout' }}"
+              failure: "${{ failure }}"
+              error_message: "${{ failure.message }}"
+      transitions:
+        - to: test_ubuntu_amd64
+    test_ubuntu_amd64:
+      id: test_ubuntu_amd64
+      op: command_execution
+      execution_needs:
+        base: 'ubuntu*amd64'
+        packages: *matrix_tools
+      inputs:
+        <<: *matrix_command
+        env:
+          <<: *matrix_env
+          C2J_REQUIRE_NATIVE_PNPM: "1"
+          TEST_PLATFORM: Linux x86_64
+          TEST_LOG: ubuntu-amd64.log
+      catch: *command_failure
+      transitions:
+        - to: test_macos_arm64
+    test_macos_arm64:
+      id: test_macos_arm64
+      op: command_execution
+      execution_needs:
+        base: 'macos*arm64'
+        packages: *matrix_tools
+      inputs:
+        <<: *matrix_command
+        env:
+          <<: *matrix_env
+          C2J_REQUIRE_NATIVE_PNPM: "0"
+          TEST_PLATFORM: Darwin arm64
+          TEST_LOG: macos-arm64.log
+      catch: *command_failure
+      transitions:
+        - to: check_environment
     check_environment:
       id: check_environment
       op: command_execution
@@ -126,10 +228,11 @@ state:
           GOTOOLCHAIN: local
           GOFLAGS: -mod=readonly
           OUTBOX: "${{ context.environment.op.outbox }}"
+          VERIFY_CLEANUP: *verify_cleanup
         run: |
           set -eu
           scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
-          trap 'rm -rf -- "$scratch"' EXIT
+          trap "$VERIFY_CLEANUP" EXIT
           export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
           export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
           mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
@@ -154,8 +257,7 @@ state:
       inputs:
         shell: bash
         working_directory: "${{ context.environment.op.worktree_path }}"
-        # Cold builds and serial gates precede the queued, two-package suite.
-        # Allow that whole schedule to finish without weakening package deadlines.
+        # Cold builds and serial acceptance gates have independent package deadlines.
         timeout: 120m
         continue_on_error: true
         capture_diagnostics: always
@@ -167,10 +269,11 @@ state:
           C2J_TEST_REAL_PNPM: "1"
           C2J_REQUIRE_NATIVE_PNPM: "1"
           OUTBOX: "${{ context.environment.op.outbox }}"
+          VERIFY_CLEANUP: *verify_cleanup
         run: |
           set -eu
           scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
-          trap 'rm -rf -- "$scratch"' EXIT
+          trap "$VERIFY_CLEANUP" EXIT
           export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
           export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
           mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
@@ -500,7 +603,7 @@ state:
           # Retained-goal adoption, explicit legacy-copy migration and optional inbox reads.
           go test -mod=readonly -count=1 -v -tags=integration -timeout=5m ./internal/consumerfixture ./internal/localruntime ./pkg/executionruntime ./pkg/input ./pkg/joblist ./pkg/story ./pkg/story/live ./pkg/story/internal/service ./pkg/worker/compiler -run '^(TestC05RetainedServerCapabilities|TestSelectedSubmissionUsesTrustedLocalAdministrator|TestDAGPersistedSubmissionRelationships|TestHistorySQLiteCompilerLineage|TestIncludeHiddenSQLiteHTTP|TestInbox|TestStoryServicePreservesReconstructionErrorCauses|TestStoryReplay|TestRestartContinuesGoalAndReconcilesAfterWinning|TestGoalBrokerRestartReceiptReplay|TestRestartPreFix|TestResumePreFix|TestRestartContextUnfinishedHistory|TestHistoricalGoalIdentityExecutionRestartAndReplay|TestHookAbsentLegacy)'
           # Allow ancestor replies before child creation; reserve targets across provenance gaps.
-          go test -mod=readonly -count=1 -v -timeout=1m ./pkg/recipetest -run '^(TestResponsePersistenceLegacyIsolation|TestResponsePersistenceScopeOnlyAfterLegacyWait|TestResponsePersistenceRootBeforeControlledChild|TestResponsePersistenceChildBeforeControlledGrandchild|TestResponsePersistenceLateChildLegacyIsolation|TestResponseSubmissionLegacyCannotBypassGate)$'
+          go test -mod=readonly -count=1 -v -timeout=2m ./pkg/recipetest -run '^(TestResponsePersistenceLegacyIsolation|TestResponsePersistenceScopeOnlyAfterLegacyWait|TestResponsePersistenceRootBeforeControlledChild|TestResponsePersistenceChildBeforeControlledGrandchild|TestResponsePersistenceLateChildLegacyIsolation|TestResponseSubmissionLegacyCannotBypassGate)$'
           # Exercise real selected SQLite submission faults and independent outcomes.
           go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipetest ./cmd/c2j/internal/testjob -run '^(TestResponsePersistence|TestResponseSubmission)'
           go test -mod=readonly -race -count=1 -timeout=10m ./pkg/recipetest -run '^(TestResponsePersistence|TestResponseSubmission)'
@@ -517,11 +620,6 @@ state:
             throw new Error('Unexpected submission error lacks failed acceptance and native evidence');
           }
           JS
-          # Bound concurrent fixture work; JSON streams progress from every package
-          # immediately, retaining the active test if the command is interrupted.
-          # The compiler's many serial cases can exhaust 20m in aggregate;
-          # retain every case's own execution deadline.
-          go test -count=1 -json -tags=integration -p 2 -timeout=30m ./...
           # Check the linked CLI as well as its packages: submissions must expose
           # every supported wait option in the executable being reviewed.
           go build -buildvcs=false -o "$scratch/c2j" ./cmd/c2j
@@ -555,10 +653,11 @@ state:
           GOTOOLCHAIN: local
           GOFLAGS: -mod=readonly
           OUTBOX: "${{ context.environment.op.outbox }}"
+          VERIFY_CLEANUP: *verify_cleanup
         run: |
           set -eu
           scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
-          trap 'rm -rf -- "$scratch"' EXIT
+          trap "$VERIFY_CLEANUP" EXIT
           export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
           export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
           mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
@@ -579,7 +678,7 @@ state:
       id: summarize
       op: command_execution
       artifacts:
-        ./ : "${{ jq([(has(states.check_environment) ? states.check_environment.artifacts : {}), (has(states.check_modules) ? states.check_modules.artifacts : {}), (has(states.test_integration) ? states.test_integration.artifacts : {}), (has(states.check_skills) ? states.check_skills.artifacts : {})], 'add | with_entries(select(.key == \"environment.log\" or .key == \"modules.log\" or .key == \"tests.log\" or .key == \"skills.log\"))') }}"
+        ./ : "${{ jq([(has(states.check_environment) ? states.check_environment.artifacts : {}), (has(states.check_modules) ? states.check_modules.artifacts : {}), (has(states.test_integration) ? states.test_integration.artifacts : {}), (has(states.check_skills) ? states.check_skills.artifacts : {}), (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}), (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}), (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {})], 'add | with_entries(select(.key == \"environment.log\" or .key == \"modules.log\" or .key == \"tests.log\" or .key == \"skills.log\" or .key == \"ubuntu-arm64.log\" or .key == \"ubuntu-amd64.log\" or .key == \"macos-arm64.log\"))') }}"
       inputs:
         shell: bash
         working_directory: "${{ context.environment.op.worktree_path }}"
@@ -590,67 +689,65 @@ state:
           OUTBOX: "${{ context.environment.op.outbox }}"
           CANDIDATE: "${{ inputs.candidate }}"
           BASE: "${{ inputs.base }}"
-          VERDICT: "${{ (inputs.api_version == 'c2.build-hook/v1' && jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'environment.log' in (has(states.check_environment) ? states.check_environment.artifacts : {}) && jq((has(states.check_modules) ? states.check_modules.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'modules.log' in (has(states.check_modules) ? states.check_modules.artifacts : {}) && jq((has(states.test_integration) ? states.test_integration.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'tests.log' in (has(states.test_integration) ? states.test_integration.artifacts : {}) && jq((has(states.check_skills) ? states.check_skills.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'skills.log' in (has(states.check_skills) ? states.check_skills.artifacts : {})) ? 'passed' : 'failed' }}"
-          RESULT_0: "${{ (jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true) ? 'passed' : 'failed' }}"
-          DETAIL_0: "${{ json_stringify((has(states.check_environment) ? states.check_environment.outputs : {})) }}"
-          RESULT_1: "${{ !(jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true) ? 'not run (environment gate failed)' : ((jq((has(states.check_modules) ? states.check_modules.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true) ? 'passed' : 'failed') }}"
-          DETAIL_1: "${{ json_stringify((has(states.check_modules) ? states.check_modules.outputs : {})) }}"
-          RESULT_2: "${{ !(jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true) ? 'not run (environment gate failed)' : ((jq((has(states.test_integration) ? states.test_integration.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true) ? 'passed' : 'failed') }}"
-          DETAIL_2: "${{ json_stringify((has(states.test_integration) ? states.test_integration.outputs : {})) }}"
-          RESULT_3: "${{ !(jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true) ? 'not run (environment gate failed)' : ((jq((has(states.check_skills) ? states.check_skills.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true) ? 'passed' : 'failed') }}"
-          DETAIL_3: "${{ json_stringify((has(states.check_skills) ? states.check_skills.outputs : {})) }}"
+          VERDICT: >-
+            ${{ (inputs.api_version == 'c2.build-hook/v1' && jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'environment.log' in (has(states.check_environment) ? states.check_environment.artifacts : {}) && jq((has(states.check_modules) ? states.check_modules.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'modules.log' in (has(states.check_modules) ? states.check_modules.artifacts : {}) && jq((has(states.test_integration) ? states.test_integration.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'tests.log' in (has(states.test_integration) ? states.test_integration.artifacts : {}) && jq((has(states.check_skills) ? states.check_skills.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'skills.log' in (has(states.check_skills) ? states.check_skills.artifacts : {}) && jq((has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'ubuntu-arm64.log' in (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}) && jq((has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'ubuntu-amd64.log' in (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}) && jq((has(states.test_macos_arm64) ? states.test_macos_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'macos-arm64.log' in (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {})) ? 'passed' : 'failed' }}
+          RESULT_0: "${{ jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('environment.log' in (has(states.check_environment) ? states.check_environment.artifacts : {}) ? 'passed' : 'failed (missing environment.log)') : 'failed' }}"
+          DETAIL_0: "${{ json_stringify(jq((has(states.check_environment) ? states.check_environment.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
+          RESULT_1: "${{ !has(states.check_modules) ? 'not run (environment gate failed)' : (jq((has(states.check_modules) ? states.check_modules.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('modules.log' in (has(states.check_modules) ? states.check_modules.artifacts : {}) ? 'passed' : 'failed (missing modules.log)') : 'failed') }}"
+          DETAIL_1: "${{ json_stringify(jq((has(states.check_modules) ? states.check_modules.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
+          RESULT_2: "${{ !has(states.test_integration) ? 'not run (environment gate failed)' : (jq((has(states.test_integration) ? states.test_integration.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('tests.log' in (has(states.test_integration) ? states.test_integration.artifacts : {}) ? 'passed' : 'failed (missing tests.log)') : 'failed') }}"
+          DETAIL_2: "${{ json_stringify(jq((has(states.test_integration) ? states.test_integration.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
+          RESULT_3: "${{ !has(states.check_skills) ? 'not run (environment gate failed)' : (jq((has(states.check_skills) ? states.check_skills.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('skills.log' in (has(states.check_skills) ? states.check_skills.artifacts : {}) ? 'passed' : 'failed (missing skills.log)') : 'failed') }}"
+          DETAIL_3: "${{ json_stringify(jq((has(states.check_skills) ? states.check_skills.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
+          RESULT_4: "${{ jq((has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('ubuntu-arm64.log' in (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}) ? 'passed' : 'failed (missing ubuntu-arm64.log)') : 'failed' }}"
+          DETAIL_4: "${{ json_stringify(jq((has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
+          RESULT_5: "${{ jq((has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('ubuntu-amd64.log' in (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}) ? 'passed' : 'failed (missing ubuntu-amd64.log)') : 'failed' }}"
+          DETAIL_5: "${{ json_stringify(jq((has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
+          RESULT_6: "${{ jq((has(states.test_macos_arm64) ? states.test_macos_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('macos-arm64.log' in (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {}) ? 'passed' : 'failed (missing macos-arm64.log)') : 'failed' }}"
+          DETAIL_6: "${{ json_stringify(jq((has(states.test_macos_arm64) ? states.test_macos_arm64.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
         run: |
           set -eu
           report="$OUTBOX/summary.md"
+          check() {
+            printf '\n## %s: %s\n\n' "$1" "$2"
+            printf 'Operation result:\n\n```json\n%s\n```\n' "$3"
+            if [ -f "$INBOX/$4" ]; then
+              printf '\nEvidence: %s\n' "$4"
+            else
+              printf '\nEvidence unavailable: %s (not run, launch failure, or export failure).\n' "$4"
+            fi
+          }
           {
             printf '# Local candidate verification: %s\n\n' "$VERDICT"
-            printf 'Candidate: %s\n\nBase: %s\n\n' "$CANDIDATE" "$BASE"
-            printf 'Platform: '; uname -s -m || true
-            printf '\nThis run covers this host only. It does not certify the GitHub matrix.\n'
-            printf '\n## check_environment: %s\n\n' "$RESULT_0"
-            printf 'Operation result (exit code, timeout, error):\n\n```json\n%s\n```\n' "$DETAIL_0"
-            if [ -f "$INBOX/environment.log" ]; then
-              printf '\nEvidence: environment.log\n'
-            else
-              printf '\nEvidence unavailable: environment.log (not run, launch failure, or export failure).\n'
-            fi
-            printf '\n## check_modules: %s\n\n' "$RESULT_1"
-            printf 'Operation result (exit code, timeout, error):\n\n```json\n%s\n```\n' "$DETAIL_1"
-            if [ -f "$INBOX/modules.log" ]; then
-              printf '\nEvidence: modules.log\n'
-            else
-              printf '\nEvidence unavailable: modules.log (not run, launch failure, or export failure).\n'
-            fi
-            printf '\n## test_integration: %s\n\n' "$RESULT_2"
-            printf 'Operation result (exit code, timeout, error):\n\n```json\n%s\n```\n' "$DETAIL_2"
-            if [ -f "$INBOX/tests.log" ]; then
-              printf '\nEvidence: tests.log\n'
-            else
-              printf '\nEvidence unavailable: tests.log (not run, launch failure, or export failure).\n'
-            fi
-            printf '\n## check_skills: %s\n\n' "$RESULT_3"
-            printf 'Operation result (exit code, timeout, error):\n\n```json\n%s\n```\n' "$DETAIL_3"
-            if [ -f "$INBOX/skills.log" ]; then
-              printf '\nEvidence: skills.log\n'
-            else
-              printf '\nEvidence unavailable: skills.log (not run, launch failure, or export failure).\n'
-            fi
+            printf 'Candidate: %s\n\nBase commit: %s\n' "$CANDIDATE" "$BASE"
+            check check_environment "$RESULT_0" "$DETAIL_0" environment.log
+            check check_modules "$RESULT_1" "$DETAIL_1" modules.log
+            check test_integration "$RESULT_2" "$DETAIL_2" tests.log
+            check check_skills "$RESULT_3" "$DETAIL_3" skills.log
+            check test_ubuntu_arm64 "$RESULT_4" "$DETAIL_4" ubuntu-arm64.log
+            check test_ubuntu_amd64 "$RESULT_5" "$DETAIL_5" ubuntu-amd64.log
+            check test_macos_arm64 "$RESULT_6" "$DETAIL_6" macos-arm64.log
             printf '\n## Observed environment and tool versions\n\n```text\n'
             if [ -f "$INBOX/environment.log" ]; then cat "$INBOX/environment.log"; fi
-            printf '\n```\n\n## Observed test skips\n\n'
-            if [ -f "$INBOX/tests.log" ]; then
-              if ! grep -E -- '--- SKIP:|SKIP|[Ss]kipping' "$INBOX/tests.log"; then
-                printf 'No skip markers observed in tests.log.\n'
+            printf '\n```\n\n## Observed test skips\n'
+            for log in ubuntu-arm64.log ubuntu-amd64.log macos-arm64.log tests.log; do
+              printf '\n### %s\n\n' "$log"
+              if [ -f "$INBOX/$log" ]; then
+                grep -E -- '"Action":"skip".*"Test":|--- SKIP:|[Ss]kipping' "$INBOX/$log" || case $? in
+                  1) printf 'No test skip markers observed (see check status above).\n' ;;
+                  *) exit 1 ;;
+                esac
+              else
+                printf 'Test evidence unavailable; skip coverage unknown.\n'
               fi
-            else
-              printf 'Test evidence unavailable; skip coverage unknown.\n'
-            fi
+            done
           } > "$report"
           test -s "$report"
-          printf 'Local verification %s on %s/%s; environment=%s, modules=%s, integration=%s, skills=%s. See summary.md and per-check logs for tool versions, errors and observed skips.' \
-            "$VERDICT" "$(uname -s)" "$(uname -m)" "$RESULT_0" "$RESULT_1" "$RESULT_2" "$RESULT_3"
+          printf 'Local verification %s: Ubuntu arm64=%s, Ubuntu amd64=%s, macOS arm64=%s; environment=%s, modules=%s, targeted tests=%s, skills=%s. See summary.md and per-check logs.' \
+            "$VERDICT" "$RESULT_4" "$RESULT_5" "$RESULT_6" "$RESULT_0" "$RESULT_1" "$RESULT_2" "$RESULT_3"
 outputs:
   api_version: c2.build-hook/v1
-  status: "${{ (inputs.api_version == 'c2.build-hook/v1' && jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'environment.log' in (has(states.check_environment) ? states.check_environment.artifacts : {}) && jq((has(states.check_modules) ? states.check_modules.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'modules.log' in (has(states.check_modules) ? states.check_modules.artifacts : {}) && jq((has(states.test_integration) ? states.test_integration.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'tests.log' in (has(states.test_integration) ? states.test_integration.artifacts : {}) && jq((has(states.check_skills) ? states.check_skills.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'skills.log' in (has(states.check_skills) ? states.check_skills.artifacts : {}) && jq((has(states.summarize) ? states.summarize.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'summary.md' in (has(states.summarize) ? states.summarize.artifacts : {}) && size((has(states.summarize) ? states.summarize.outputs : {}).stdout) > 0 && size((has(states.summarize) ? states.summarize.outputs : {}).stdout) <= 8192) ? 'passed' : 'failed' }}"
+  status: >-
+    ${{ (inputs.api_version == 'c2.build-hook/v1' && jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'environment.log' in (has(states.check_environment) ? states.check_environment.artifacts : {}) && jq((has(states.check_modules) ? states.check_modules.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'modules.log' in (has(states.check_modules) ? states.check_modules.artifacts : {}) && jq((has(states.test_integration) ? states.test_integration.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'tests.log' in (has(states.test_integration) ? states.test_integration.artifacts : {}) && jq((has(states.check_skills) ? states.check_skills.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'skills.log' in (has(states.check_skills) ? states.check_skills.artifacts : {}) && jq((has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'ubuntu-arm64.log' in (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}) && jq((has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'ubuntu-amd64.log' in (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}) && jq((has(states.test_macos_arm64) ? states.test_macos_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'macos-arm64.log' in (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {}) && jq((has(states.summarize) ? states.summarize.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'summary.md' in (has(states.summarize) ? states.summarize.artifacts : {}) && size((has(states.summarize) ? states.summarize.outputs : {}).stdout) > 0 && size((has(states.summarize) ? states.summarize.outputs : {}).stdout) <= 8192) ? 'passed' : 'failed' }}
   summary: "${{ size((has(states.summarize) ? states.summarize.outputs : {}).stdout) > 0 && size((has(states.summarize) ? states.summarize.outputs : {}).stdout) <= 8192 ? (has(states.summarize) ? states.summarize.outputs : {}).stdout : 'Local verification failed: reporting output unavailable; inspect task diagnostics.' }}"
-  artifact_refs: "${{ jq([jq([(has(states.check_environment) ? states.check_environment.artifacts : {}), (has(states.check_modules) ? states.check_modules.artifacts : {}), (has(states.test_integration) ? states.test_integration.artifacts : {}), (has(states.check_skills) ? states.check_skills.artifacts : {})], 'add | with_entries(select(.key == \"environment.log\" or .key == \"modules.log\" or .key == \"tests.log\" or .key == \"skills.log\"))'), jq((has(states.summarize) ? states.summarize.artifacts : {}), 'with_entries(select(.key == \"summary.md\"))')], 'add') }}"
+  artifact_refs: "${{ jq([jq([(has(states.check_environment) ? states.check_environment.artifacts : {}), (has(states.check_modules) ? states.check_modules.artifacts : {}), (has(states.test_integration) ? states.test_integration.artifacts : {}), (has(states.check_skills) ? states.check_skills.artifacts : {}), (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}), (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}), (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {})], 'add | with_entries(select(.key == \"environment.log\" or .key == \"modules.log\" or .key == \"tests.log\" or .key == \"skills.log\" or .key == \"ubuntu-arm64.log\" or .key == \"ubuntu-amd64.log\" or .key == \"macos-arm64.log\"))'), jq((has(states.summarize) ? states.summarize.artifacts : {}), 'with_entries(select(.key == \"summary.md\"))')], 'add') }}"

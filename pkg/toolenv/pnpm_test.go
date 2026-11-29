@@ -390,32 +390,42 @@ func TestPnpmCancellationAndLockRecovery(t *testing.T) {
 }
 
 func TestPnpmNativeLauncherTargets(t *testing.T) {
-	root := t.TempDir()
-	bin := filepath.Join(root, "node_modules", ".bin")
-	store := filepath.Join(root, "node_modules", ".pnpm", "pnpm@12.10.1", "node_modules", "pnpm")
-	require.NoError(t, os.MkdirAll(bin, 0700))
-	require.NoError(t, os.MkdirAll(store, 0700))
-	require.NoError(t, os.Symlink(store, filepath.Join(root, "node_modules", "pnpm")))
-	for _, name := range []string{"pnpm", "pn", "pnpx", "pnx"} {
-		require.NoError(t, os.WriteFile(filepath.Join(store, name), []byte("verified target"), 0700))
-		t.Run(name, func(t *testing.T) {
-			target := filepath.Join(root, "node_modules", "pnpm", name)
-			for _, exec := range []string{
-				`exec "$basedir/../pnpm/` + name + `" "$@"`,
-				`exec "$basedir/../.pnpm/pnpm@12.10.1/node_modules/pnpm/` + name + `" "$@"`,
-				`exec "$basedir_abs"/'../.pnpm/pnpm@12.10.1/node_modules/pnpm/` + name + `'  "$@"`,
-			} {
-				require.True(t, pnpmLauncherNamesTarget([]byte("#!/bin/sh\n"+exec+"\n"), bin, target), exec)
+	for _, layout := range []string{"direct", "symlinked-root"} {
+		t.Run(layout, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			if layout == "symlinked-root" {
+				alias := filepath.Join(t.TempDir(), "root")
+				require.NoError(t, os.Symlink(root, alias))
+				root = alias
 			}
-			for _, body := range []string{
-				"#!/bin/sh\n# cmd-shim-target=../pnpm/" + name + "\nexec node fake.js\n",
-				"#!/bin/sh\n# exec \"$basedir/../pnpm/" + name + "\" \"$@\"\n",
-				"#!/bin/sh\nexec \"$basedir/../pnpm/" + name + "\"extra \"$@\"\n",
-				"#!/bin/sh\nexec \"$basedir/../pnpm/" + name + "\"\"$@\"\n",
-				"#!/bin/sh\nexec \"$basedir/../pnpm/wrong-alias\" \"$@\"\n",
-				"#!/bin/sh\nexec \"$basedir/../pnpm/" + name + "\" --other-args\n",
-			} {
-				require.False(t, pnpmLauncherNamesTarget([]byte(body), bin, target), body)
+			bin := filepath.Join(root, "node_modules", ".bin")
+			store := filepath.Join(root, "node_modules", ".pnpm", "pnpm@12.10.1", "node_modules", "pnpm")
+			require.NoError(t, os.MkdirAll(bin, 0700))
+			require.NoError(t, os.MkdirAll(store, 0700))
+			require.NoError(t, os.Symlink(store, filepath.Join(root, "node_modules", "pnpm")))
+			for _, name := range []string{"pnpm", "pn", "pnpx", "pnx"} {
+				require.NoError(t, os.WriteFile(filepath.Join(store, name), []byte("verified target"), 0700))
+				t.Run(name, func(t *testing.T) {
+					target := filepath.Join(root, "node_modules", "pnpm", name)
+					for _, exec := range []string{
+						`exec "$basedir/../pnpm/` + name + `" "$@"`,
+						`exec "$basedir/../.pnpm/pnpm@12.10.1/node_modules/pnpm/` + name + `" "$@"`,
+						`exec "$basedir_abs"/'../.pnpm/pnpm@12.10.1/node_modules/pnpm/` + name + `'  "$@"`,
+					} {
+						require.True(t, pnpmLauncherNamesTarget([]byte("#!/bin/sh\n"+exec+"\n"), bin, target), exec)
+					}
+					for _, body := range []string{
+						"#!/bin/sh\n# cmd-shim-target=../pnpm/" + name + "\nexec node fake.js\n",
+						"#!/bin/sh\n# exec \"$basedir/../pnpm/" + name + "\" \"$@\"\n",
+						"#!/bin/sh\nexec \"$basedir/../pnpm/" + name + "\"extra \"$@\"\n",
+						"#!/bin/sh\nexec \"$basedir/../pnpm/" + name + "\"\"$@\"\n",
+						"#!/bin/sh\nexec \"$basedir/../pnpm/wrong-alias\" \"$@\"\n",
+						"#!/bin/sh\nexec \"$basedir/../pnpm/" + name + "\" --other-args\n",
+					} {
+						require.False(t, pnpmLauncherNamesTarget([]byte(body), bin, target), body)
+					}
+				})
 			}
 		})
 	}

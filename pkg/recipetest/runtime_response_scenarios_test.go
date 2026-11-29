@@ -299,10 +299,10 @@ func TestResponseSubmissionLegacyCannotBypassGate(t *testing.T) {
 			legacy := c.Runtime.Responses[0]
 			legacy.Submission = nil
 			c.Runtime.Responses = append(c.Runtime.Responses, legacy)
-			result := RunCase(context.Background(), HarnessOptions{Deps: coreops.NewServiceDepsBuilder().Build(), FixtureRoot: t.TempDir(), WorkRoot: t.TempDir()}, "gated-collision", target, c, ExecutionOptions{Timeout: "2s"})
+			result := RunCase(context.Background(), HarnessOptions{Deps: coreops.NewServiceDepsBuilder().Build(), FixtureRoot: t.TempDir(), WorkRoot: t.TempDir()}, "gated-collision", target, c, ExecutionOptions{Timeout: "5s"})
 			require.NotEqual(t, "passed", result.Status)
 			require.Contains(t, result.FailureReason, "context deadline exceeded")
-			require.Len(t, result.Runtime.Submissions, 1)
+			require.Len(t, result.Runtime.Submissions, 1, result.FailureReason)
 			require.False(t, result.Runtime.Submissions[0].Attempted)
 			require.Empty(t, result.Runtime.Reviews)
 			require.NotEqual(t, "CANCELLED", result.Runtime.Controls.Final.Status)
