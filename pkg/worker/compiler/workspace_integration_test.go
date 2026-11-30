@@ -14,6 +14,7 @@ import (
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/git/common"
 	"github.com/colony-2/c2j/pkg/git/gitstate"
+	"github.com/colony-2/c2j/pkg/hookpolicy"
 	coreops "github.com/colony-2/c2j/pkg/ops"
 	recipeops "github.com/colony-2/c2j/pkg/ops/recipe"
 	"github.com/colony-2/c2j/pkg/recipe"
@@ -282,6 +283,117 @@ outputs:
 `, job)
 	require.Equal(t, "A", out["cell"])
 	require.Equal(t, "A data", out["text"])
+}
+
+func TestWorkspaceExactRevisionHookLaunchesChildrenWithoutSnapshot(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	workspaceRepo(t, repo, "test")
+	const childPath = ".c2/recipes/build.yaml"
+	const hookPath = ".c2/recipes/hooks/build/publish.yaml"
+	commitHookFile(t, repo, childPath, `id: build
+sequence:
+ - id: read
+   op: workspace_probe
+   inputs: {absent: upstream-advanced}
+ - id: again
+   op: workspace_probe
+outputs:
+ head: '${{ sequence.read.outputs.head }}'
+ later_head: '${{ sequence.again.outputs.head }}'
+`)
+	base := commitHookFile(t, repo, hookPath, fmt.Sprintf(`id: publish
+perms: {jobdb: {jobs: {submit: true}}}
+sequence:
+ - id: check_source
+   op: workspace_probe
+   const: true
+ - id: launch
+   op: recipes.run
+   inputs:
+     git_ref: '${{ sequence.check_source.outputs.head }}'
+     recipes:
+      - name: &child '${{ "git+https://%s//%s@" + sequence.check_source.outputs.head }}'
+        git: &source {base_ref: refs/heads/main, base_hash: '${{ sequence.check_source.outputs.head }}'}
+      - name: *child
+        git: *source
+outputs:
+ source: '${{ sequence.check_source.outputs.head }}'
+ jobs: '${{ sequence.launch.outputs.job_ids }}'
+`, celltest.Repo(repo), childPath))
+
+	workspaceTestWorker(t)
+	control := &workerworkflow.SWFWorkflowControl{}
+	registry, err := workerops.NewActivityRegistry()
+	require.NoError(t, err)
+	workers, err := NewRecipeWorkerWithOptions(coreops.NewServiceDepsBuilder().WithWorkflowControl(control).Build(), registry, RecipeJobWorkerOptions{RootSourceResolver: NewRecipeSourceResolver(RecipeSourceResolverOptions{})})
+	require.NoError(t, err)
+	for index, worker := range workers.TaskWorkers {
+		if worker.Name() == hookResolveTaskType {
+			workers.TaskWorkers[index] = advanceAfterHookLoad{worker, t, repo}
+		}
+	}
+	ctx, engine, runtime, _ := hookTestEngine(t, workers)
+	control.Engine = engine
+	const tenant = "hooks"
+	policy := fmt.Sprintf(`{"version":1,"hooks":{%q:{
+  "perms":{"jobdb":{"jobs":{"submit":true}}},
+  "source_trust":{"jobdb.jobs.submit":{"mode":"candidate"}}}}}
+`, hookPath)
+	_, err = runtime.SetTenantConfigurationValue(ctx, jobdb.SetTenantConfigurationValueRequest{TenantID: tenant, Name: hookpolicy.TenantKey, Value: []byte(policy)})
+	require.NoError(t, err)
+	receiver := startHookTest(t, ctx, engine, repo, fmt.Sprintf(`id: receiver
+workspace: {cell: test, ref: %q}
+sequence:
+ - id: publish
+   include: cell://%s
+outputs:
+ source: '${{ sequence.publish.outputs.source }}'
+ jobs: '${{ sequence.publish.outputs.jobs }}'
+`, base, hookPath))
+	result, err := swfutil.JobResult(ctx, engine, receiver)
+	require.NoError(t, err)
+	var out struct {
+		Source string
+		Jobs   []string
+	}
+	require.NoError(t, json.Unmarshal(result.GetDataOrPanic(), &out))
+	require.Equal(t, base, out.Source)
+	tip, err := common.GetCommitHash(ctx, repo, "refs/heads/main")
+	require.NoError(t, err)
+	require.NotEqual(t, base, tip)
+	history, err := engine.GetJobRun(ctx, jobdb.GetJobRunRequest{JobKey: receiver, IncludeInputs: true})
+	require.NoError(t, err)
+	var launches int
+	for _, task := range executionTaskRuns(history) {
+		if task.TaskType != "recipes.run:start" {
+			continue
+		}
+		launches++
+		require.Len(t, task.Attempts, 1)
+		var input workerops.ActivityInvocationRequest
+		require.NotNil(t, task.Attempts[0].Input)
+		require.NoError(t, json.Unmarshal(task.Attempts[0].Input.Data, &input))
+		require.Equal(t, base, input.GitTaskContext.PersistHash)
+		require.Equal(t, base, input.GitTaskContext.ResolvedBaseHash)
+		require.Equal(t, base, input.GitTaskContext.ParentHash)
+		require.Nil(t, input.RestoreArtifact)
+	}
+	require.Equal(t, 1, launches)
+	require.Len(t, out.Jobs, 2)
+	require.NotEqual(t, out.Jobs[0], out.Jobs[1])
+	for _, id := range out.Jobs {
+		child := jobdb.JobKey{TenantId: tenant, JobId: id}
+		require.NoError(t, jobworkflow.WaitForJobToComplete(ctx, time.Minute, child, engine))
+		result, err := swfutil.JobResult(ctx, engine, child)
+		require.NoError(t, err)
+		var build struct {
+			Head      string `json:"head"`
+			LaterHead string `json:"later_head"`
+		}
+		require.NoError(t, json.Unmarshal(result.GetDataOrPanic(), &build))
+		require.Equal(t, base, build.Head)
+		require.Equal(t, base, build.LaterHead)
+	}
 }
 
 func TestWorkspaceExplicitChildrenRestoreSnapshotWithoutAdoptingChildChanges(t *testing.T) {

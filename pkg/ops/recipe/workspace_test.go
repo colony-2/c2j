@@ -1,6 +1,8 @@
 package recipe
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/colony-2/c2j/internal/celltest"
@@ -28,4 +30,40 @@ func TestChildInheritsScopedSnapshotAndKeepsIndependentLineage(t *testing.T) {
 	git.RestoreArtifact = nil
 	_, err = inheritWorkspace(start, git)
 	require.ErrorContains(t, err, "snapshot artifact")
+}
+
+func TestChildLaunchRejectsMissingInheritedSnapshot(t *testing.T) {
+	base := strings.Repeat("a", 40)
+	unpublished := strings.Repeat("b", 40)
+	const repo = "https://example.com/test.git"
+	for _, scenario := range []struct{ name, root string }{
+		{"unpublished head", base},
+		{"unpublished head recorded as parent", unpublished},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			control := &fakeWorkflowControl{}
+			deps := ops.NewOpDependenciesBuilder().
+				WithWorkflowControl(control).
+				WithJobTool(&fakeJobTool{key: jobdb.JobKey{TenantId: "tenant", JobId: "parent"}}).
+				WithGitContext(ops.GitExecutionContext{
+					BaseRepo:         repo,
+					BaseRef:          "refs/heads/main",
+					ResolvedBaseHash: base,
+					PersistHash:      unpublished,
+					ParentHash:       scenario.root,
+					Workspace:        &contextual.WorkspaceContext{Cell: "test", ScopeID: "parent", InitialHash: base},
+				}).Build()
+			result, err := startMultipleJobs(deps, celltest.Context(context.Background()), MultipleRecipes{
+				GitRef: unpublished,
+				Recipes: []SingleRecipe{{
+					Name:     "child",
+					CellName: "test",
+					Git:      SingleRecipeGit{BaseRepo: repo, BaseRef: "refs/heads/main", BaseHash: base},
+				}},
+			})
+			require.ErrorContains(t, err, "inherited workspace commit requires its snapshot artifact")
+			require.Empty(t, result.JobIDs)
+			require.Empty(t, control.startRequests)
+		})
+	}
 }

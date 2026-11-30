@@ -142,6 +142,69 @@ func TestVerifyHookScratchCleanup(t *testing.T) {
 	}
 }
 
+func TestVerifyHookChildWorkspaceEvidenceGuard(t *testing.T) {
+	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
+	require.NoError(t, err)
+	loaded, err := recipe.LoadRecipeFromString(data)
+	require.NoError(t, err)
+	states := loaded.RecipeImpl.(*recipe.RecipeState).States.States
+	matrix := states["test_ubuntu_arm64"].Node.NodeImpl.(*recipe.NodeOp).Inputs["run"].(string)
+	for _, platform := range []string{"test_ubuntu_amd64", "test_macos_arm64"} {
+		require.Equal(t, matrix, states[platform].Node.NodeImpl.(*recipe.NodeOp).Inputs["run"], platform)
+	}
+	_, rest, found := strings.Cut(matrix, "node - \"$OUTBOX/$TEST_LOG\" <<'JS'\n")
+	require.True(t, found)
+	code, _, found := strings.Cut(rest, "\nJS\n")
+	require.True(t, found)
+
+	const rejectTest = "TestChildLaunchRejectsMissingInheritedSnapshot"
+	required := map[string][]string{
+		"ops/recipe":      {"TestChildInheritsScopedSnapshotAndKeepsIndependentLineage", rejectTest},
+		"worker/compiler": {"TestWorkspaceExactRevisionHookLaunchesChildrenWithoutSnapshot", "TestWorkspaceExplicitChildrenRestoreSnapshotWithoutAdoptingChildChanges"},
+	}
+	for _, mode := range []string{"passed", "missing", "skipped", "subcase-skipped", "failed", "wrong-package"} {
+		t.Run(mode, func(t *testing.T) {
+			var log strings.Builder
+			log.WriteString("Platform: fixture (expected fixture)\n")
+			writeEvent := func(action, pkg, name string) {
+				fmt.Fprintf(&log, `{"Action":%q,"Package":"github.com/colony-2/c2j/pkg/%s","Test":%q}`+"\n", action, pkg, name)
+			}
+			for pkg, names := range required {
+				for _, name := range names {
+					action, eventPkg := "pass", pkg
+					if name == rejectTest {
+						switch mode {
+						case "missing":
+							continue
+						case "skipped":
+							action = "skip"
+						case "subcase-skipped":
+							writeEvent("skip", pkg, name+"/unpublished_head")
+						case "failed":
+							action = "fail"
+						case "wrong-package":
+							eventPkg = "worker/compiler"
+						}
+					}
+					writeEvent(action, eventPkg, name)
+				}
+			}
+			path := filepath.Join(t.TempDir(), "matrix.log")
+			require.NoError(t, os.WriteFile(path, []byte(log.String()), 0600))
+			cmd := exec.Command("node", "-", path)
+			cmd.Stdin = strings.NewReader(code)
+			out, err := cmd.CombinedOutput()
+			if mode == "passed" {
+				require.NoError(t, err, string(out))
+				require.Contains(t, string(out), "All four child workspace regressions passed without skips.")
+			} else {
+				require.Error(t, err, string(out))
+				require.Contains(t, string(out), "Child workspace acceptance missing, skipped or failed: github.com/colony-2/c2j/pkg/ops/recipe/"+rejectTest)
+			}
+		})
+	}
+}
+
 func TestVerifyHookSubmissionEnvironmentAndGate(t *testing.T) {
 	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
 	require.NoError(t, err)

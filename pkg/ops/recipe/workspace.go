@@ -45,11 +45,16 @@ func inheritWorkspace(start workflowctl.StartJob, g ops.GitExecutionContext) (wo
 	start.JobContext.CellResolution = g.CellResolution
 	commit := contextual.GitCommitContext{ParentRef: g.BaseRef}
 	if strings.TrimSpace(g.PersistHash) != "" && start.GitRef == g.PersistHash {
-		if g.RestoreArtifact == nil {
-			return start, fmt.Errorf("inherited workspace commit requires its snapshot artifact")
-		}
 		commit = contextual.GitCommitContext{PersistHash: g.PersistHash, ParentHash: g.ParentHash}
-		start.JobContext.RestoreArtifact = g.RestoreArtifact
+		if g.RestoreArtifact == nil {
+			if g.PersistHash != g.ResolvedBaseHash || g.PersistHash != g.ParentHash {
+				return start, fmt.Errorf("inherited workspace commit requires its snapshot artifact")
+			}
+			start.JobContext.GitBase.ResolvedBaseHash = g.PersistHash
+			ws.RefPolicy = ""
+		} else {
+			start.JobContext.RestoreArtifact = g.RestoreArtifact
+		}
 	}
 	start.JobContext.InitialCommit = &commit
 	return start, nil

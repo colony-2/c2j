@@ -80,6 +80,37 @@ state:
             export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
             mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
             go test -count=1 -json -tags=integration -p 2 -timeout=30m ./...
+            node - "$OUTBOX/$TEST_LOG" <<'JS'
+            const { createReadStream } = require('node:fs');
+            const { createInterface } = require('node:readline');
+            const prefix = 'github.com/colony-2/c2j/pkg/';
+            const required = new Set([
+              'ops/recipe/TestChildInheritsScopedSnapshotAndKeepsIndependentLineage',
+              'ops/recipe/TestChildLaunchRejectsMissingInheritedSnapshot',
+              'worker/compiler/TestWorkspaceExactRevisionHookLaunchesChildrenWithoutSnapshot',
+              'worker/compiler/TestWorkspaceExplicitChildrenRestoreSnapshotWithoutAdoptingChildChanges',
+            ].map(name => prefix + name));
+            async function verify() {
+              const passed = new Set();
+              const rejected = new Set();
+              for await (const line of createInterface({ input: createReadStream(process.argv[2]), crlfDelay: Infinity })) {
+                if (!line.startsWith('{')) continue;
+                const { Action, Package, Test } = JSON.parse(line);
+                const key = Package + '/' + Test;
+                for (const name of required) {
+                  if (key === name && Action === 'pass') passed.add(name);
+                  if ((key === name || key.startsWith(name + '/')) && (Action === 'skip' || Action === 'fail')) rejected.add(name);
+                }
+              }
+              for (const name of required) {
+                if (!passed.has(name) || rejected.has(name)) {
+                  throw new Error('Child workspace acceptance missing, skipped or failed: ' + name);
+                }
+              }
+              console.log('All four child workspace regressions passed without skips.');
+            }
+            verify().catch(error => { console.error(error.message); process.exitCode = 1; });
+            JS
         env:
           <<: &matrix_env
             GOPRIVATE: github.com/colony-2/*
