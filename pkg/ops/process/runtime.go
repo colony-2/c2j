@@ -40,6 +40,8 @@ type RunRequest struct {
 	Env                map[string]string
 	Stdin              []byte
 	Capture            *Capture
+	BeforeStart        func(context.Context) error
+	OnStart            func(time.Time)
 }
 
 func ExecuteProcess(ctx context.Context, req RunRequest) (stdout, stderr []byte, runErr error) {
@@ -172,6 +174,11 @@ func executeOnHost(ctx context.Context, req RunRequest, workingDir string) ([]by
 	}
 	finish := func(err error) ([]byte, []byte, error) { out, diagnostic := results(); return out, diagnostic, err }
 	configureProcessTree(cmd)
+	if req.BeforeStart != nil {
+		if err := req.BeforeStart(ctx); err != nil {
+			return finish(err)
+		}
+	}
 	if req.Capture != nil {
 		req.Capture.LaunchAttempted = true
 	}
@@ -181,6 +188,9 @@ func executeOnHost(ctx context.Context, req RunRequest, workingDir string) ([]by
 			return finish(resourceretry.Restart("local_spawn", "launch"))
 		}
 		return finish(err)
+	}
+	if req.OnStart != nil {
+		req.OnStart(started)
 	}
 	drained := make(chan struct{}, len(readers))
 	for i, reader := range readers {

@@ -40,6 +40,10 @@ func (t *taskWorker) Name() string {
 	return t.name
 }
 
+func (t *taskWorker) SupportsTimedEAGAIN() bool {
+	return t.reg.Metadata.Type == extops.ExecutionOpType && process.CheckedTreeCleanupSupported
+}
+
 func (t *taskWorker) Run(tc jobworkflow.TaskContext, input jobdb.TaskData) (jobdb.TaskData, error) {
 	return t.RunTask(tc.Context(), tc, input)
 }
@@ -101,6 +105,31 @@ func (t *taskWorker) RunTask(local context.Context, ctx jobworkflow.TaskContext,
 	inArt, err = air.RestoreInput(local, inArt)
 	if err != nil {
 		return nil, err
+	}
+	air.timed = extensioneagain.TimedAttemptFrom(local)
+	if air.timed != nil && air.timed.Previous != nil {
+		previous := air.timed.Previous
+		data, err := jobdb.NewTaskData(nil, previous.Artifacts...)
+		if err != nil {
+			return nil, err
+		}
+		marker := ContinuationResult{Resume: extensioneagain.Resume{Version: extensioneagain.Version, Mode: previous.Mode, Count: 1}, Attachment: recordName}
+		restored, err := ReadContinuation(local, data, marker, ctx.JobKey, 1, air.GitTaskContext, air.Const)
+		if err != nil {
+			return nil, err
+		}
+		if restored.Continuation.Selector != previous.Selector || air.Continuation != nil {
+			return nil, errors.New("invalid timed extension EAGAIN invocation")
+		}
+		restored.timed = air.timed
+		air = restored
+		if restored.Continuation.Pack != nil {
+			for _, artifact := range previous.Artifacts {
+				if artifact.Name() == thinPackSentinel {
+					inArt = append(inArt, artifact)
+				}
+			}
+		}
 	}
 	selector := ""
 	if air.Preparation.Extension != nil {
@@ -243,7 +272,26 @@ func (t *taskWorker) RunTask(local context.Context, ctx jobworkflow.TaskContext,
 	finishSecrets(nil, false)
 	opCtx = secrets.WithSession(opCtx, session)
 	canContinue := continuationSelector(req.Extension) != "" && resourceretry.Supported(opCtx) && process.CheckedTreeCleanupSupported
-	if air.Continuation != nil && (!canContinue || !air.Continuation.valid(air.GitTaskContext, ctx.JobKey.JobId)) {
+	var timedLaunch *extensioneagain.TimedLaunch
+	if air.timed != nil && t.SupportsTimedEAGAIN() && continuationSelector(req.Extension) != "" && (air.Continuation == nil || air.timed.Previous != nil) {
+		timedLaunch = &extensioneagain.TimedLaunch{Admit: air.timed.Admit}
+		if prior := air.timed.Previous; prior != nil {
+			canContinue = false
+			timedLaunch.Resume = &prior.TimedResume
+			timedLaunch.Admit = func(launchCtx context.Context) error {
+				if err := air.timed.Admit(launchCtx); err != nil {
+					return err
+				}
+				if time.Now().Before(prior.EligibleAt) {
+					return extensioneagain.ErrEarlyAdmission
+				}
+				return nil
+			}
+		}
+		air.capture = &continuationCapture{}
+		opCtx = extensioneagain.WithTimedLaunch(opCtx, timedLaunch)
+	}
+	if air.Continuation != nil && ((!canContinue && timedLaunch == nil) || !air.Continuation.valid(air.GitTaskContext, ctx.JobKey.JobId)) {
 		return nil, errors.New("invalid or unsupported extension EAGAIN invocation")
 	}
 	if canContinue {
@@ -299,6 +347,18 @@ func (t *taskWorker) RunTask(local context.Context, ctx jobworkflow.TaskContext,
 		prepared = true
 		return bodyCtx, nil
 	})
+	if err == nil && air.capture != nil && air.capture.timed != nil && timedLaunch != nil {
+		if stop := context.Cause(opCtx); stop != nil {
+			return nil, stop
+		}
+		proposal, err := air.capture.timedProposal(opCtx, logical, req.Extension, timedLaunch.StartedAt)
+		if err != nil {
+			return nil, err
+		}
+		air.timed.Proposal = proposal
+		retained = true
+		return nil, nil
+	}
 	if err == nil && air.capture != nil && air.capture.request.Valid() {
 		if stop := opCtx.Err(); stop != nil {
 			return nil, stop

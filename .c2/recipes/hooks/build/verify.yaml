@@ -299,6 +299,7 @@ state:
           # Real private dependency builds and arm64 readiness and offline correctness.
           C2J_TEST_REAL_PNPM: "1"
           C2J_REQUIRE_NATIVE_PNPM: "1"
+          C2J_TIMED_EAGAIN_CANDIDATE: "${{ inputs.candidate }}"
           OUTBOX: "${{ context.environment.op.outbox }}"
           VERIFY_CLEANUP: *verify_cleanup
         run: |
@@ -384,7 +385,7 @@ state:
           go test -mod=readonly -race -count=1 -v -timeout=5m ./internal/resourceretry ./pkg/ops/process ./pkg/ops/extensions ./pkg/worker/ops ./pkg/worker/compiler ./pkg/executionruntime ./pkg/metricsruntime -run '^TestResourceRetry'
           # Require healthy Nix resume, configured-store setup, and checked prefetch cleanup.
           C2J_REQUIRE_TOOL_DISK_NIX=1 go test -mod=readonly -race -count=1 -v -timeout=5m ./pkg/toolenv ./pkg/ops/process ./pkg/executionruntime ./cmd/c2j/internal/runjob -run '^TestToolDisk'
-          go test -mod=readonly -count=2 -v -tags=integration -timeout=5m ./internal/extensioneagain ./pkg/ops/extensions ./pkg/worker/compiler ./pkg/worker/ops ./pkg/executionruntime -run '^TestExtensionEAGAIN'
+          go test -mod=readonly -count=2 -v -tags=integration -timeout=5m ./internal/extensioneagain ./pkg/ops/extensions ./pkg/worker/compiler ./pkg/worker/ops ./pkg/executionruntime -run '^TestExtensionEAGAIN(Decode|Exit77RequiresCapability|WakeMustMatch|SQLite|RecoverySQLite|TimedDecode|TimedPacing|TimedAdmissionIgnoresOtherTaskTypes|TimedLocalSelector)$'
           # Repeat cancellation, timeout and scheduler readiness regressions before the full suite.
           go test -mod=readonly -count=3 -v -tags=integration -timeout=5m ./pkg/childbroker ./pkg/worker/compiler ./pkg/executionruntime -run '^Test(JobInspectionExpiredLifetimeBeforeDispatch|MetricsHelperAuthenticationExactnessAndIncompleteHistory|ExtensionWaitManifestTimeout|InputHistoryHelperExpiredLifetimeBeforeDispatch|ExtensionWaitReadinessClockRecheck)$'
           # Check raw CEL rejection and sequence behavior in both recipe-test runners before writes/effects.
@@ -435,6 +436,66 @@ state:
           }
           JS
           # End extension-wait acceptance gate.
+          # A package pass alone is not proof of the combined timed retry contract.
+          if [[ ! "$C2J_TIMED_EAGAIN_CANDIDATE" =~ ^[a-f0-9]{40}$ ]] || [ "$(git rev-parse HEAD)" != "$C2J_TIMED_EAGAIN_CANDIDATE" ]; then
+            printf '%s\n' 'Timed EAGAIN acceptance requires a full c2j candidate SHA matching the verify checkout.' >&2
+            exit 1
+          fi
+          C2J_TIMED_EAGAIN_JOBDB=$(go list -mod=readonly -m github.com/colony-2/jobdb)
+          if [ "$C2J_TIMED_EAGAIN_JOBDB" != 'github.com/colony-2/jobdb v0.0.99-0.20261128034740-f1491c13eb50' ]; then
+            printf 'Timed EAGAIN acceptance requires the agreed JobDB revision f1491c13eb5092d2985882a0ee052829d030479d; the checkout resolves %s. The SQLite suite was not run.\n' \
+              "$C2J_TIMED_EAGAIN_JOBDB" >&2
+            exit 1
+          fi
+          export C2J_TIMED_EAGAIN_JOBDB
+          timed_retry_status=0
+          go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/executionruntime -run '^TestExtensionEAGAINTimedContinuationSQLite$' > "$scratch/timed-eagain.jsonl" 2> "$scratch/timed-eagain.stderr" || timed_retry_status=$?
+          cat "$scratch/timed-eagain.jsonl" "$scratch/timed-eagain.stderr"
+          test "$timed_retry_status" -eq 0
+          node - "$scratch/timed-eagain.jsonl" <<'JS'
+          const fs = require('node:fs');
+          const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+          const pkg = 'github.com/colony-2/c2j/pkg/executionruntime';
+          const suite = 'TestExtensionEAGAINTimedContinuationSQLite';
+          if (events.some(event => !event || typeof event !== 'object' || Array.isArray(event) ||
+              typeof event.Action !== 'string' || (typeof event.Package !== 'string' && typeof event.ImportPath !== 'string'))) {
+            throw new Error('Timed EAGAIN acceptance has a malformed event');
+          }
+          const required = [
+            'pacing_below_300s', 'pacing_at_300s', 'pacing_above_300s', 'capped_jitter',
+            'provider_floor_in_band', 'provider_floor_overtakes_band', 'provider_floor_below_cap',
+            'provider_floor_at_cap', 'provider_floor_above_cap', 'provider_floor_reaches_cutoff',
+            'cancel_parked', 'cancel_queued', 'expire_parked', 'expire_queued', 'expire_at_launch',
+            'shorter_enclosing_deadline', 'healthy_admitted_past_cutoff', 'lease_release_and_blocked_dependents',
+            'persist_replacement', 'abandon_replacement', 'interrupted_timer_commit', 'lost_handoff_ack',
+            'unsupported_initial_route', 'unsupported_resume_route',
+          ];
+          const cases = events.filter(e => e.Package === pkg && (e.Test === suite || e.Test?.startsWith(suite + '/')));
+          if (cases.some(e => e.Action === 'fail' || e.Action === 'skip')) {
+            throw new Error('Timed EAGAIN acceptance has a failed or skipped case');
+          }
+          for (const test of [suite, ...required.map(name => suite + '/' + name)]) {
+            const actions = cases.filter(e => e.Test === test && ['run', 'pass'].includes(e.Action)).map(e => e.Action);
+            if (actions.join(',') !== 'run,pass') throw new Error('Timed EAGAIN acceptance missing a run or pass: ' + test);
+          }
+          const pkgActions = events.filter(e => e.Package === pkg && !e.Test && ['start', 'pass', 'fail', 'skip'].includes(e.Action)).map(e => e.Action);
+          if (pkgActions.join(',') !== 'start,pass') throw new Error('Timed EAGAIN acceptance needs package success');
+          const candidate = process.env.C2J_TIMED_EAGAIN_CANDIDATE;
+          const jobdb = 'f1491c13eb5092d2985882a0ee052829d030479d';
+          if (!/^[a-f0-9]{40}$/.test(candidate) ||
+              process.env.C2J_TIMED_EAGAIN_JOBDB !== 'github.com/colony-2/jobdb v0.0.99-0.20261128034740-f1491c13eb50') {
+            throw new Error('Timed EAGAIN acceptance needs the exact c2j candidate and approved JobDB');
+          }
+          const provenance = cases.filter(e => e.Test === suite && e.Action === 'output' && e.Output?.includes('timed-eagain provenance '));
+          if (provenance.length !== 1 || !provenance[0].Output.trim().endsWith(
+              'timed-eagain provenance build=' + candidate + ' dirty=false jobdb=' + jobdb + ' backend=sqlite')) {
+            throw new Error('Timed EAGAIN acceptance did not record a clean matching build and SQLite pin');
+          }
+          if (!cases.some(e => e.Action === 'output' && e.Output?.trim().endsWith('timed-eagain roles orchestrator=recipe task_worker=extension_execution:extension_execution'))) {
+            throw new Error('Timed EAGAIN acceptance did not execute both worker roles');
+          }
+          JS
+          unset C2J_TIMED_EAGAIN_JOBDB
           # Verify bounded Git descendant cleanup and diagnostic identity before broad checks.
           go test -mod=readonly -race -count=1 -v -tags=integration -timeout=5m ./pkg/jobinspect -run '^TestChanges(J30J32GitDiagnosticIdentity|J32L07GitProcessGroupCleanup|J30L07RepositoryTransferCleanup|ProcessExitObservation)$'
           # Expired inspection scopes must not enter storage while shutdown is pending.

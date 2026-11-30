@@ -528,3 +528,29 @@ cancellation still apply; only terminal success publishes downstream results.
 Use a selector-backed extension with a pinned Git or Nix source and upgrade both
 worker roles before using the protocol. Exit 0 with a business output named
 `eagain` remains an ordinary success.
+
+## Timed continuation (EAGAIN v2)
+
+After upgrading both c2j worker roles and draining older workers and their
+leases, set `C2J_ENABLE_EXTENSION_EAGAIN_TIMED=2` in the worker environment to
+allow new timed continuations on compatible existing routes. The extension
+must observe the runtime-owned `C2J_EXTENSION_EAGAIN_TIMED_VERSION=2` before
+using this protocol. Disabling new opt-ins does not cancel saved continuations;
+keep v2-capable workers available until all pending continuations resolve.
+
+Exit 77 with a single `eagain` object: `version: 2`, `mode`, RFC3339 `failed_at`,
+exclusive RFC3339 `retry_before`, and optional RFC3339 `not_before`. In `persist`
+mode also include the top-level `next_inputs` patch and `checkpoint_id` (the
+64 hexadecimal digits of the SHA-256 of the exact extension marker bytes).
+In `abandon` include neither. c2j retains the original operation and gives up
+the lease until the saved eligibility time. It restores the committed outbox
+and patched inputs in `persist` or the original inputs, checkout and an empty
+outbox in `abandon`. Extensions remain responsible for deciding whether a
+failure is retryable and verifying marker freshness and session identity.
+
+On relaunch, `C2J_EXTENSION_EAGAIN_RESUME` contains `version`, `mode`, `count`,
+`eligible_at`, and `retry_before`, plus `checkpoint_id` only in `persist`.
+The cutoff does not extend a prior cutoff or an enclosing deadline and does
+not stop a healthy process that already gained admission. If the window
+closes before launch, c2j records `provider_retry_exhausted` on the original
+task without relaunching the extension. Exit 76 and EAGAIN v1 are unchanged.

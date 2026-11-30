@@ -6,6 +6,7 @@ import (
 	"os"
 	"reflect"
 
+	"github.com/colony-2/c2j/internal/extensioneagain"
 	recipeartifacts "github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/configuration"
 	"github.com/colony-2/c2j/pkg/contextual"
@@ -50,6 +51,7 @@ type ActivityInvocationRequest struct {
 	Deps             ops.OpDependencies             `json:"-"`
 	Continuation     *ContinuationInput             `json:"eagain_resume,omitempty"`
 	capture          *continuationCapture
+	timed            *extensioneagain.TimedAttempt
 }
 
 // ActivityInvocationOutput wraps the raw op output alongside workspace results.

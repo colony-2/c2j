@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/colony-2/c2j/internal/extensioneagain"
 	"github.com/colony-2/c2j/internal/jsonexact"
@@ -60,14 +61,50 @@ type continuationCapture struct {
 	pack     jobdb.Artifact
 	outbox   jobdb.Artifact
 	request  extensioneagain.Request
+	timed    *extensioneagain.TimedRequest
+	original *continuationCapture
 }
 
 func (saved *continuationCapture) cleanup() {
+	if saved.original != nil {
+		saved.original.cleanup()
+	}
 	for _, artifact := range []jobdb.Artifact{saved.inbox, saved.outbox, saved.pack} {
 		if artifact != nil {
 			_ = artifact.Cleanup()
 		}
 	}
+}
+
+type namedContinuationArtifact struct {
+	jobdb.Artifact
+	name string
+}
+
+func (artifact namedContinuationArtifact) Name() string { return artifact.name }
+
+func (saved *continuationCapture) timedProposal(ctx context.Context, invocation ActivityInvocationRequest, resolved *extops.ResolvedOp, launch time.Time) (*extensioneagain.TimedProposal, error) {
+	invocation.Continuation = nil
+	proposal := &extensioneagain.TimedProposal{Request: *saved.timed, Selector: continuationSelector(resolved), StartedAt: launch}
+	if saved.original != nil {
+		_, artifacts, err := saved.original.result(ctx, invocation, resolved)
+		if err != nil {
+			return nil, err
+		}
+		for _, artifact := range artifacts {
+			proposal.Artifacts = append(proposal.Artifacts, namedContinuationArtifact{artifact, extensioneagain.OriginalArtifactPrefix + artifact.Name()})
+		}
+	}
+	if saved.timed.Mode == extensioneagain.Persist {
+		_, artifacts, err := saved.result(ctx, invocation, resolved)
+		if err != nil {
+			return nil, err
+		}
+		proposal.Artifacts = append(proposal.Artifacts, artifacts...)
+	} else if saved.original == nil && saved.inbox != nil {
+		_ = saved.inbox.Cleanup()
+	}
+	return proposal, nil
 }
 
 func continuationSelector(resolved *extops.ResolvedOp) string {
@@ -405,6 +442,9 @@ func snapshotContinuationFiles(ctx context.Context, root, name string, outbox bo
 }
 
 func restoreContinuationFiles(ctx context.Context, artifact jobdb.Artifact, root string) error {
+	if artifact == nil {
+		return errors.New("extension EAGAIN archive is unavailable")
+	}
 	archive, err := artifact.Open()
 	if err != nil {
 		return err

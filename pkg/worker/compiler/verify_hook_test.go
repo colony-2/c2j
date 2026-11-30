@@ -218,8 +218,10 @@ func TestVerifyHookSubmissionEnvironmentAndGate(t *testing.T) {
 		failGate                 string
 		missingWaitGoal          bool
 		missingCompilerReadiness bool
+		unexpectedTimedJobDB     bool
 	}{
 		{name: "healthy"},
+		{name: "timed-eagain-jobdb-drift", unexpectedTimedJobDB: true},
 		{name: "clone-gate", failGate: "^TestCloneDuringRepack$"},
 		{name: "broker-gate", failGate: "TestBrokerOnlyCLI"},
 		{name: "helper-gate", failGate: "TestLeaseBoundRestartHelperSubmission"},
@@ -237,6 +239,7 @@ func TestVerifyHookSubmissionEnvironmentAndGate(t *testing.T) {
 		{name: "scenario-receipt-gate", failGate: "^TestScenarioSubmissionRefContract"},
 		{name: "exact-job-consumer-gate", failGate: "^TestNativeRuntimeSubmitsAndAwaitsChild$"},
 		{name: "extension-wait-gate", failGate: "^TestExtensionWait"},
+		{name: "timed-eagain-gate", failGate: "^TestExtensionEAGAINTimedContinuationSQLite$"},
 		{name: "git-cleanup-gate", failGate: "^TestChanges"},
 		{name: "native-hook-gate", failGate: "^TestVerifyHook"},
 		{name: "scenario-gate", failGate: "TestPnpmVerifyHook"},
@@ -287,6 +290,12 @@ if [[ "$*" == *'-run ^TestExecutionBaseCatalog' ]]; then
 fi
 if [[ "$*" == *'TestHistory|TestInputHistory'* ]]; then
   cat "$HISTORY_GATE_EVENTS"
+fi
+if [[ "$*" == 'list -mod=readonly -m github.com/colony-2/jobdb' ]]; then
+  printf '%s\n' "$TIMED_EAGAIN_JOBDB_FIXTURE"
+fi
+if [[ "$*" == *'-run ^TestExtensionEAGAINTimedContinuationSQLite$' ]]; then
+  cat "$TIMED_EAGAIN_EVENTS"
 fi
 if [[ "$*" == *'-run ^TestExtensionWait' ]]; then
   for pkg in extensionwait ops/extensions worker/ops metricsruntime secrets executionruntime worker/compiler childbroker recipetest; do
@@ -374,6 +383,9 @@ fi
 			require.NoError(t, os.WriteFile(historyEvents, inputHistoryGateEvidence("passed"), 0600))
 			cloneEvents := filepath.Join(root, "clone-events.json")
 			require.NoError(t, os.WriteFile(cloneEvents, cloneGateEvidence("passed"), 0600))
+			timedEvents := filepath.Join(root, "timed-eagain-events.jsonl")
+			require.NoError(t, os.WriteFile(timedEvents, timedEAGAINGateEvidence(t, "passed"), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/bash\ntest \"$*\" = 'rev-parse HEAD' || exit 2\nprintf '%s\\n' \"$C2J_TIMED_EAGAIN_CANDIDATE\"\n"), 0700))
 			require.NoError(t, os.WriteFile(filepath.Join(bin, "go"), []byte(mock), 0700))
 			commands := filepath.Join(root, "commands")
 			cmd := exec.Command("bash", "-c", node.Inputs["run"].(string))
@@ -381,15 +393,30 @@ fi
 			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "OUTBOX="+outbox, "COMMANDS="+commands, "FAIL_GATE="+fixture.failGate, fmt.Sprintf("MISSING_WAIT_GOAL=%t", fixture.missingWaitGoal), fmt.Sprintf("MISSING_COMPILER_READINESS=%t", fixture.missingCompilerReadiness), "C2J_CURRENT_JOB_ID=live", "C2J_CHILD_JOB_TOKEN=live", "C2J_WORKSPACE_ROOT=live", "C2J_JOBDB=embed:///", "C2J_TENANT_ID=live", "C2J_OBJECT_OUTBOX=live", "C2J_TEST_SUBMIT_BINARY=/stale/c2j", "C2J_REQUIRE_EXECUTION_BASE_CATALOG=true")
 			cmd.Env = append(cmd.Env, "VERIFY_CLEANUP="+node.Inputs["env"].(map[string]any)["VERIFY_CLEANUP"].(string))
 			cmd.Env = append(cmd.Env, "HISTORY_GATE_EVENTS="+historyEvents, "CATALOG_GATE_EVENTS="+catalogEvents, "CLONE_GATE_EVENTS="+cloneEvents)
+			cmd.Env = append(cmd.Env, "TIMED_EAGAIN_EVENTS="+timedEvents, "C2J_TIMED_EAGAIN_CANDIDATE="+timedGateCandidate)
+			jobdbModule := "github.com/colony-2/jobdb v0.0.99-0.20261128034740-f1491c13eb50"
+			if fixture.unexpectedTimedJobDB {
+				jobdbModule = "github.com/colony-2/jobdb v0.0.99-0.20261127024642-d19d81d57e25"
+			}
+			cmd.Env = append(cmd.Env, "TIMED_EAGAIN_JOBDB_FIXTURE="+jobdbModule)
 			out, err := cmd.CombinedOutput()
 			log, logErr := os.ReadFile(filepath.Join(outbox, "tests.log"))
 			require.NoError(t, logErr)
+			if fixture.unexpectedTimedJobDB {
+				require.Error(t, err)
+				require.Equal(t, 1, cmd.ProcessState.ExitCode())
+				require.Contains(t, string(log), "the checkout resolves "+jobdbModule+". The SQLite suite was not run.")
+				raw, readErr := os.ReadFile(commands)
+				require.NoError(t, readErr)
+				require.NotContains(t, string(raw), "-run ^TestExtensionEAGAINTimedContinuationSQLite$")
+				return
+			}
 			if fixture.failGate != "" {
 				require.Error(t, err)
 				require.Contains(t, string(log), "failed gate stdout: "+fixture.failGate)
 				require.Contains(t, string(log), "failed gate stderr: "+fixture.failGate)
 				expectedExit := 42
-				if fixture.failGate == "^TestExtensionWait" || fixture.failGate == "^TestCloneDuringRepack$" {
+				if fixture.failGate == "^TestExtensionWait" || fixture.failGate == "^TestCloneDuringRepack$" || fixture.failGate == "^TestExtensionEAGAINTimedContinuationSQLite$" {
 					expectedExit = 1
 				}
 				require.Equal(t, expectedExit, cmd.ProcessState.ExitCode(), "%s\n%s", out, log)
@@ -449,6 +476,7 @@ fi
 				"^TestScenarioSubmissionRefContract$|^TestScenarioBindingRejectsUnprovedIdentity$",
 				"^TestNativeRuntimeSubmitsAndAwaitsChild$|^TestOrderingUnreachableGateWithoutBarrier$|^TestSubmission(RestartRerunsSetup|OnlyRestartExecution)$|^TestCommandExecutionActivity_Execute_InjectsProtectedCurrentJobEnv$",
 				"^TestExtensionWait",
+				"^TestExtensionEAGAINTimedContinuationSQLite$",
 				"^TestChanges(J30J32GitDiagnosticIdentity|J32L07GitProcessGroupCleanup|J30L07RepositoryTransferCleanup|ProcessExitObservation)$",
 				"^TestVerifyHook",
 				"^TestPnpmVerifyHook$",

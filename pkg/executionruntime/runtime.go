@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"sync"
 	"time"
@@ -26,6 +27,9 @@ import (
 )
 
 type Runtime struct {
+	EnableTimedEAGAIN   bool
+	timedAdmissionClock func() time.Time
+	timedJitterDraw     func(int64) int64
 	// BaseCatalog is driver-owned policy; zero value preserves compatibility.
 	BaseCatalog executioncatalog.Policy
 	// RestartAPI is a driver-provided, authorized restart service.
@@ -46,7 +50,7 @@ type Runtime struct {
 }
 
 func New(runtime jobdb.ConsumerRuntime, allocation execution.Allocation) *Runtime {
-	r := &Runtime{ConsumerRuntime: runtime, Allocation: allocation, leases: map[jobdb.JobKey]*lease{}}
+	r := &Runtime{ConsumerRuntime: runtime, Allocation: allocation, leases: map[jobdb.JobKey]*lease{}, EnableTimedEAGAIN: os.Getenv("C2J_ENABLE_EXTENSION_EAGAIN_TIMED") == "2"}
 	if _, ok := runtime.(jobdb.LeaseDelegator); ok {
 		r.Issuer = permissions.JobDBIssuer{}
 	}
@@ -152,6 +156,9 @@ type lease struct {
 // All refreshed snapshots share invocation state. Renewal must not lose staged
 // execution demand or a failure that has already blocked subsequent tasks.
 type leaseState struct {
+	historyWrite    sync.Mutex
+	timedSealed     bool
+	pendingTimed    *timedPark
 	historyChanged  chan struct{} // guarded by runtime.mu; wakes expiry/renewal watchers
 	metricsSnapshot *jobdb.ChapterMetadataValue
 	demand          *execution.Demand
@@ -313,6 +320,21 @@ func (l *lease) prepareReschedule(ctx context.Context, req jobdb.RescheduleExecu
 }
 
 func (l *lease) Reschedule(ctx context.Context, req jobdb.RescheduleExecutionRequest) error {
+	l.historyWrite.Lock()
+	defer l.historyWrite.Unlock()
+	if l.timedSealed {
+		return jobdb.ErrExecutionLeaseLost
+	}
+	l.runtime.mu.Lock()
+	timed := l.pendingTimed
+	l.runtime.mu.Unlock()
+	if timed != nil {
+		var err error
+		req, err = l.prepareTimedReschedule(ctx, req, timed)
+		if err != nil {
+			return err
+		}
+	}
 	req, _, _, err := l.prepareReschedule(ctx, req)
 	if err != nil {
 		return err
@@ -329,6 +351,11 @@ func (l *lease) Reschedule(ctx context.Context, req jobdb.RescheduleExecutionReq
 // Forward the optional port explicitly; embedding ExecutionLease hides it.
 // Demand publication uses the same payload CAS as ordinary rescheduling.
 func (l *lease) RescheduleResourceBackoff(ctx context.Context, req jobdb.ResourceBackoffRequest) (jobdb.ResourceBackoffReceipt, error) {
+	l.historyWrite.Lock()
+	defer l.historyWrite.Unlock()
+	if l.timedSealed {
+		return jobdb.ResourceBackoffReceipt{}, jobdb.ErrExecutionLeaseLost
+	}
 	prepared, _, _, err := l.prepareReschedule(ctx, jobdb.RescheduleExecutionRequest{ClientPayloadUpdate: req.ClientPayloadUpdate})
 	if err != nil {
 		return jobdb.ResourceBackoffReceipt{}, err
@@ -354,6 +381,11 @@ func (l *lease) RescheduleResourceBackoff(ctx context.Context, req jobdb.Resourc
 }
 
 func (l *lease) Complete(ctx context.Context, req jobdb.CompleteExecutionRequest) error {
+	l.historyWrite.Lock()
+	defer l.historyWrite.Unlock()
+	if l.timedSealed {
+		return jobdb.ErrExecutionLeaseLost
+	}
 	current, err := l.current()
 	if err != nil {
 		return err
@@ -412,6 +444,13 @@ func (w *guardedTask) RunTask(local context.Context, ctx jobworkflow.TaskContext
 	if blocked != nil {
 		return nil, blocked
 	}
+	timed, previous, parked, err := w.timedAdmission(local, ctx, l)
+	if err != nil || parked {
+		return nil, err
+	}
+	if timed != nil {
+		local = extensioneagain.WithTimedAttempt(local, timed)
+	}
 	gate, parked, err := l.waitAdmission(local, ctx)
 	if err != nil || parked {
 		return nil, err
@@ -436,6 +475,9 @@ func (w *guardedTask) RunTask(local context.Context, ctx jobworkflow.TaskContext
 			return nil, err
 		}
 		if len(mismatches) > 0 {
+			if previous != nil {
+				return nil, l.timedIncompatibility(previous)
+			}
 			return l.yieldEnvironment(ctx, mismatches)
 		}
 	}
@@ -445,6 +487,28 @@ func (w *guardedTask) RunTask(local context.Context, ctx jobworkflow.TaskContext
 	local = context.WithValue(local, continuationLeaseKey{}, continuationLease{l.Route(), l.ExecutionState()})
 	local = extensioneagain.WithWait(local, WaitForContinuation)
 	out, err := w.runWithGitProfile(local, ctx, input, l)
+	if previous != nil && errors.Is(err, extensioneagain.ErrEarlyAdmission) {
+		return l.timedYield(ctx, previous, nil)
+	}
+	var expired *extensioneagain.AdmissionExpired
+	if errors.As(err, &expired) {
+		if stop := context.Cause(ctx.Context()); stop != nil {
+			return nil, stop
+		}
+		return nil, timedApplicationError(expired)
+	}
+	if timed != nil && timed.Proposal != nil {
+		for _, artifact := range timed.Proposal.Artifacts {
+			defer artifact.Cleanup()
+		}
+		if err != nil {
+			return nil, err
+		}
+		return l.timedYield(ctx, previous, timed.Proposal)
+	}
+	if previous != nil && (resourceretry.Is(err) || execution.IsRequired(err)) {
+		return nil, l.timedIncompatibility(previous)
+	}
 	if extensionwait.IsDiscard(err) {
 		if _, eligible := extensionwait.Eligible(err); !eligible {
 			return l.handleWait(ctx, err)

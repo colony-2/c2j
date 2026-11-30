@@ -451,15 +451,27 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 	}
 	if resume := req.Continuation; resume != nil {
 		control := deps.WorkflowControl()
-		if control == nil {
+		if control == nil && (req.timed == nil || req.timed.Previous == nil) {
 			return zero, nil, fmt.Errorf("workflow control required for extension EAGAIN restore")
 		}
 		tenant := jobTool.GetJobKey().TenantId
-		if err := restoreContinuationFiles(ctx, control.GetArtifactLazy(ctx, tenant, resume.Inbox), inbox); err != nil {
+		get := func(key jobdb.ArtifactKey) jobdb.Artifact {
+			if req.timed != nil && req.timed.Previous != nil {
+				for _, artifact := range req.timed.Previous.Artifacts {
+					stored, err := artifact.ArtifactKey()
+					if err == nil && stored == key {
+						return artifact
+					}
+				}
+				return nil
+			}
+			return control.GetArtifactLazy(ctx, tenant, key)
+		}
+		if err := restoreContinuationFiles(ctx, get(resume.Inbox), inbox); err != nil {
 			return zero, nil, fmt.Errorf("restore extension EAGAIN inbox: %w", err)
 		}
 		if resume.Outbox != nil {
-			if err := restoreContinuationFiles(ctx, control.GetArtifactLazy(ctx, tenant, *resume.Outbox), outbox); err != nil {
+			if err := restoreContinuationFiles(ctx, get(*resume.Outbox), outbox); err != nil {
 				return zero, nil, fmt.Errorf("restore extension EAGAIN outbox: %w", err)
 			}
 		}
@@ -680,7 +692,7 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 	// Protected runner metadata retains precedence over user-supplied env.
 	var unset []string
 	for _, name := range unsetEnv {
-		if _, protected := protectedEnv[name]; !protected && name != extensioneagain.CapabilityEnv && name != extensioneagain.ResumeEnv {
+		if _, protected := protectedEnv[name]; !protected && name != extensioneagain.CapabilityEnv && name != extensioneagain.ResumeEnv && name != extensioneagain.TimedCapabilityEnv {
 			unset = append(unset, name)
 		}
 	}
@@ -698,6 +710,41 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 	metricsruntime.Execution(opCtx)
 	logger.Debug("Op body started", "event", "op.body.started")
 	outputData, stepErr := reg.Step.Invoke(opDeps, opCtx, hydratedInput)
+	var timedControl *extensioneagain.TimedControl
+	if errors.As(stepErr, &timedControl) {
+		if stepErr != timedControl || req.timed == nil || req.capture == nil {
+			return zero, nil, fmt.Errorf("timed extension EAGAIN did not complete cleanly: %w", stepErr)
+		}
+		if stop := context.Cause(opCtx); stop != nil {
+			return zero, nil, stop
+		}
+		if inboxCaptureErr != nil {
+			return zero, nil, fmt.Errorf("record timed extension EAGAIN inbox: %w", inboxCaptureErr)
+		}
+		request := extensioneagain.Request{Version: extensioneagain.Version, Mode: timedControl.Request.Mode, NextInputs: timedControl.Request.NextInputs}
+		if err := validateContinuationInputs(request, workDir, secrets.FromContext(opCtx)); err != nil {
+			return zero, nil, err
+		}
+		if req.timed.Previous == nil {
+			original := req
+			original.capture = &continuationCapture{inbox: req.capture.inbox}
+			req.capture.original = original.capture
+			if err := captureContinuation(opCtx, controller, fullContext, before, thinPackArtifact, outbox, original, extensioneagain.Request{Version: extensioneagain.Version, Mode: extensioneagain.Abandon}); err != nil {
+				return zero, nil, err
+			}
+		}
+		if request.Mode == extensioneagain.Persist {
+			if err := captureContinuation(opCtx, controller, fullContext, before, thinPackArtifact, outbox, req, request); err != nil {
+				return zero, nil, err
+			}
+		}
+		req.capture.timed, req.capture.request = &timedControl.Request, request
+		return zero, nil, nil
+	}
+	var expired *extensioneagain.AdmissionExpired
+	if errors.As(stepErr, &expired) || errors.Is(stepErr, extensioneagain.ErrEarlyAdmission) {
+		return zero, nil, stepErr
+	}
 	var continuation *extensioneagain.Control
 	if errors.As(stepErr, &continuation) {
 		if stepErr != continuation || req.capture == nil {

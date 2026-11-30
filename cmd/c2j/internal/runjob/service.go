@@ -370,6 +370,12 @@ func handleOutcome(ctx context.Context, opts Options, deps *runnerDeps, jobKey j
 		}
 		return false, exitError{code: exitCodeFailure, err: jobErr}
 	case jobworkflow.JobRunSuspended, jobworkflow.JobRunNotLeaseable:
+		if outcome.MissingRoute != nil && deps.executionRuntime != nil {
+			pending, err := deps.executionRuntime.PendingTimedEAGAIN(ctx, jobKey)
+			if err == nil && pending {
+				return false, exitError{code: exitCodeNotRunnable, err: fmt.Errorf("[timed_eagain_incompatible] Job %s has a saved timed extension retry but no compatible runner for %s", jobKey.JobId, jobutil.FormatRoute(*outcome.MissingRoute))}
+			}
+		}
 		handled, err := handlePendingInput(ctx, opts, deps.inputRuntime, jobKey)
 		if err != nil {
 			return false, err

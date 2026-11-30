@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/colony-2/c2j/internal/extensioneagain"
 	"github.com/colony-2/c2j/internal/joblabelscope"
@@ -60,7 +61,9 @@ func executeExtension(deps ops.OpDependencies, ctx context.Context, input Execut
 	processFailure := false
 	defer func() {
 		var continuation *extensioneagain.Control
-		if errors.As(runErr, &continuation) || extensionwait.IsDiscard(runErr) || execution.IsRequired(runErr) || resourceretry.Is(runErr) {
+		var timed *extensioneagain.TimedControl
+		var expired *extensioneagain.AdmissionExpired
+		if errors.As(runErr, &continuation) || errors.As(runErr, &timed) || errors.As(runErr, &expired) || errors.Is(runErr, extensioneagain.ErrEarlyAdmission) || extensionwait.IsDiscard(runErr) || execution.IsRequired(runErr) || resourceretry.Is(runErr) {
 			return
 		}
 		exit := 0
@@ -187,6 +190,7 @@ func executeExtension(deps ops.OpDependencies, ctx context.Context, input Execut
 		env[extensionwait.CapabilityEnv] = "1"
 	}
 	delete(env, extensioneagain.ResumeEnv)
+	delete(env, extensioneagain.TimedCapabilityEnv)
 	env[extensioneagain.CapabilityEnv] = "0"
 	resume, eagainSupported := extensioneagain.Supported(ctx)
 	eagainSupported = eagainSupported && process.CheckedTreeCleanupSupported
@@ -200,6 +204,20 @@ func executeExtension(deps ops.OpDependencies, ctx context.Context, input Execut
 			env[extensioneagain.ResumeEnv] = string(raw)
 		}
 	}
+	timed := extensioneagain.LaunchFrom(ctx)
+	if timed != nil && process.CheckedTreeCleanupSupported {
+		env[extensioneagain.TimedCapabilityEnv] = "2"
+		if timed.Resume != nil {
+			raw, err := json.Marshal(timed.Resume)
+			if err != nil {
+				return nil, err
+			}
+			env[extensioneagain.ResumeEnv] = string(raw)
+		}
+	} else {
+		timed = nil
+		ctx = process.WithAdditionalUnsetEnv(ctx, extensioneagain.TimedCapabilityEnv)
+	}
 	if _, ok := env[extensioneagain.ResumeEnv]; !ok {
 		ctx = process.WithAdditionalUnsetEnv(ctx, extensioneagain.ResumeEnv)
 	}
@@ -210,7 +228,11 @@ func executeExtension(deps ops.OpDependencies, ctx context.Context, input Execut
 	runReq := extensionRunRequest(resolved, env, inJSON)
 	// The exit status is available before output EOF. Stop the managed group
 	// on a possible resource control exit, even if it still holds the pipes.
-	runReq.StopTreeOnFailure = resourceControlSupported || eagainSupported
+	runReq.StopTreeOnFailure = resourceControlSupported || eagainSupported || timed != nil
+	if timed != nil {
+		runReq.BeforeStart = timed.Admit
+		runReq.OnStart = func(at time.Time) { timed.StartedAt = at }
+	}
 	runReq = report.Prepare(runReq)
 	stdout, scripted, err := preparedtest.Complete(ctx, preparedtest.Invocation{
 		Selector: input.Selector, ResolvedSelector: resolved.ResolvedSelector,
@@ -257,13 +279,25 @@ func executeExtension(deps ops.OpDependencies, ctx context.Context, input Execut
 		}
 	}
 	var exit *exec.ExitError
-	if eagainSupported && ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == extensioneagain.ExitCode {
+	if (eagainSupported || timed != nil) && ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == extensioneagain.ExitCode {
 		if !cleanExit(err, extensioneagain.ExitCode) || report.Capture.TreeCleanupError != nil || report.Capture.Truncated(0) || report.Capture.Truncated(1) {
 			return nil, fmt.Errorf("extension EAGAIN process did not stop cleanly")
 		}
 		raw := stdout
 		if !scripted {
 			raw = report.Capture.RawBytes(0)
+		}
+		if timed != nil && !timed.StartedAt.IsZero() {
+			request, decodeErr := extensioneagain.DecodeTimed(raw, process.CaptureLimit)
+			if decodeErr == nil {
+				if err := secrets.FromContext(ctx).CheckOutput(request); err != nil {
+					return nil, err
+				}
+				return nil, &extensioneagain.TimedControl{Request: request}
+			}
+			if timed.Resume != nil || !eagainSupported {
+				return nil, decodeErr
+			}
 		}
 		request, err := extensioneagain.Decode(raw, process.CaptureLimit)
 		if err != nil {
