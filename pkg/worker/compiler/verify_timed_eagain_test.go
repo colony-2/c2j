@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/colony-2/c2j/pkg/recipe"
 	"github.com/stretchr/testify/require"
 )
 
@@ -96,11 +95,7 @@ func timedEAGAINGateEvidence(t *testing.T, mode string) []byte {
 }
 
 func TestVerifyHookTimedEAGAINEvidenceGuard(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	recipeFile, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	node := recipeFile.RecipeImpl.(*recipe.RecipeState).States.States["test_integration"].Node.NodeImpl.(*recipe.NodeOp)
+	node := verifyHookTarget(t, "target_runtime")
 	shell := node.Inputs["run"].(string)
 	_, script, found := strings.Cut(shell, "node - \"$scratch/timed-eagain.jsonl\" <<'JS'\n")
 	require.True(t, found)

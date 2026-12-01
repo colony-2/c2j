@@ -325,7 +325,7 @@ func RunCase(ctx context.Context, opts HarnessOptions, tenantID string, target T
 		}
 	}
 	if c.Runtime != nil {
-		return runRuntimeCase(ctx, opts, tenantID, input, prepared)
+		return runRuntimeCase(ctx, opts, tenantID, input, prepared, nil)
 	}
 	return runPreparedCase(ctx, opts, tenantID, input, prepared)
 }

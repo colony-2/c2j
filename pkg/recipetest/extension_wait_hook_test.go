@@ -14,13 +14,13 @@ import (
 func TestExtensionWaitVerifyHookGate(t *testing.T) {
 	body, err := os.ReadFile("../../.c2/recipes/hooks/build/verify.yaml")
 	require.NoError(t, err)
-	_, block, found := strings.Cut(string(body), "\n          wait_status=0\n")
+	_, block, found := strings.Cut(string(body), "\n                            wait_status=0\n")
 	require.True(t, found)
-	block, _, found = strings.Cut(block, "\n          # End extension-wait acceptance gate.")
+	block, _, found = strings.Cut(block, "\n                            # End extension-wait acceptance gate.")
 	require.True(t, found)
 	lines := strings.Split(block, "\n")
 	for i := range lines {
-		lines[i] = strings.TrimPrefix(lines[i], "          ")
+		lines[i] = strings.TrimPrefix(lines[i], "                            ")
 	}
 	script := "set -eu\nwait_status=0\n" + strings.Join(lines, "\n") + "\n"
 	compilerTests := []string{"TestExtensionWaitCompilerBeyond64", "TestExtensionWaitCompilerReadiness"}

@@ -5,7 +5,6 @@ id: c2j-build-verify
 version: "1.0.0"
 desc: Validate the candidate on Ubuntu amd64, Ubuntu arm64, and macOS arm64.
 execution_needs:
-  # Scope the arm64 default to the hook; legacy inline execution overrides every row.
   base: 'ubuntu*arm64'
 input_schema:
   api_version:
@@ -36,810 +35,918 @@ inputs:
   candidate: "${{ inputs.candidate }}"
   base: "${{ inputs.base }}"
   documents: "${{ inputs.documents }}"
+vars:
+  check_log_refs: >-
+    [del(.targeted)[], ((.targeted.outputs.checks // {})[]), ((.targeted.outputs.blocks // {})[])]
+    | map((.artifacts // {}) | with_entries(select(.key as $name |
+      ["environment.log", "modules.log", "skills.log", "target_runtime.log", "target_scenarios.log",
+       "ubuntu_arm64.log", "ubuntu_amd64_compiler.log", "ubuntu_amd64_packages.log",
+       "macos_arm64_heavy.log", "macos_arm64_complement.log", "macos_arm64_packages.log"] | index($name) != null)))
+    | (add // {})
+  report_log_refs: >-
+    with_entries(select(.key as $name | ["environment.log", "modules.log", "tests.log", "skills.log",
+      "ubuntu-arm64.log", "ubuntu-amd64.log", "macos-arm64.log", "summary.md"] | index($name) != null))
 state:
-  initial: test_ubuntu_arm64
+  initial: checks
   states:
-    test_ubuntu_arm64:
-      id: test_ubuntu_arm64
-      op: command_execution
-      execution_needs:
-        base: 'ubuntu*arm64'
-        packages: &matrix_tools
-          - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#nodejs_24
-          - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#pnpm
-          - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#uv
-          - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#python313
+    checks:
+      id: checks
       inputs:
-        <<: &matrix_command
-          shell: bash
-          working_directory: "${{ context.environment.op.worktree_path }}"
-          timeout: 60m
-          continue_on_error: true
-          capture_diagnostics: always
-          run: |
-            set -eu
-            exec > "$OUTBOX/$TEST_LOG" 2>&1
-            printf 'Allocation: %s\n' "${C2J_EXECUTION_BASE:-unreported}"
-            printf 'Candidate HEAD: '; git rev-parse HEAD
-            platform="$(uname -s) $(uname -m)"
-            printf 'Platform: %s (expected %s)\n' "$platform" "$TEST_PLATFORM"
-            test "$platform" = "$TEST_PLATFORM"
-            for tool in go node npm pnpm uv python3; do
-              command -v "$tool" || { printf 'Missing mandatory test tool: %s\n' "$tool"; exit 1; }
-              if [ "$tool" = go ]; then go version; else "$tool" --version; fi
-            done
-            test "$(go env GOVERSION)" = go1.26.1
-            case "$(node --version)" in v24.*) ;; *) printf 'Requires Node major 24\n'; exit 1 ;; esac
-            for variable in ${!C2J_CURRENT_@} ${!C2J_CHILD_JOB_@} ${!C2J_WORKSPACE_@}; do
-              unset "$variable"
-            done
-            unset C2J_JOBDB C2J_TENANT_ID C2J_OBJECT_OUTBOX C2J_TEST_SUBMIT_BINARY C2J_REQUIRE_EXECUTION_BASE_CATALOG
-            scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
-            trap "$VERIFY_CLEANUP" EXIT
-            export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
-            export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
-            mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
-            go test -count=1 -json -tags=integration -p 2 -timeout=30m ./...
-            node - "$OUTBOX/$TEST_LOG" <<'JS'
-            const { createReadStream } = require('node:fs');
-            const { createInterface } = require('node:readline');
-            const prefix = 'github.com/colony-2/c2j/pkg/';
-            const required = new Set([
-              'ops/recipe/TestChildInheritsScopedSnapshotAndKeepsIndependentLineage',
-              'ops/recipe/TestChildLaunchRejectsMissingInheritedSnapshot',
-              'worker/compiler/TestWorkspaceExactRevisionHookLaunchesChildrenWithoutSnapshot',
-              'worker/compiler/TestWorkspaceExplicitChildrenRestoreSnapshotWithoutAdoptingChildChanges',
-            ].map(name => prefix + name));
-            async function verify() {
-              const passed = new Set();
-              const rejected = new Set();
-              for await (const line of createInterface({ input: createReadStream(process.argv[2]), crlfDelay: Infinity })) {
-                if (!line.startsWith('{')) continue;
-                const { Action, Package, Test } = JSON.parse(line);
-                const key = Package + '/' + Test;
-                for (const name of required) {
-                  if (key === name && Action === 'pass') passed.add(name);
-                  if ((key === name || key.startsWith(name + '/')) && (Action === 'skip' || Action === 'fail')) rejected.add(name);
-                }
-              }
-              for (const name of required) {
-                if (!passed.has(name) || rejected.has(name)) {
-                  throw new Error('Child workspace acceptance missing, skipped or failed: ' + name);
-                }
-              }
-              console.log('All four child workspace regressions passed without skips.');
-            }
-            verify().catch(error => { console.error(error.message); process.exitCode = 1; });
-            JS
-        env:
-          <<: &matrix_env
-            GOPRIVATE: github.com/colony-2/*
-            GOTOOLCHAIN: local
-            GOFLAGS: -mod=readonly
-            GOWORK: 'off'
-            C2J_TEST_REAL_PNPM: "1"
-            OUTBOX: "${{ context.environment.op.outbox }}"
-            VERIFY_CLEANUP: &verify_cleanup |
-              status=$?
-              if ! { find "$scratch" -type d -exec chmod u+rwx '{}' + && rm -rf -- "$scratch"; }; then
-                printf 'Could not clean verification scratch directory: %s\n' "$scratch" >&2
-                if [ "$status" -eq 0 ]; then status=1; fi
-              fi
-              exit "$status"
-          C2J_REQUIRE_NATIVE_PNPM: "1"
-          TEST_PLATFORM: Linux aarch64
-          TEST_LOG: ubuntu-arm64.log
-      catch: &command_failure
-        - when: "failure.kind != 'cancellation'"
-          continue:
+        api_version: "${{ inputs.api_version }}"
+        candidate: "${{ inputs.candidate }}"
+        base: "${{ inputs.base }}"
+      parallel:
+        mode: wait_all
+        branches:
+          - id: ubuntu_arm64
+            op: command_execution
+            execution_needs:
+              base: 'ubuntu*arm64'
+              packages: &matrix_tools
+                - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#nodejs_24
+                - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#pnpm
+                - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#uv
+                - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#python313
+            inputs:
+              <<: &matrix_command
+                shell: bash
+                working_directory: "${{ context.environment.op.worktree_path }}"
+                timeout: 60m
+                continue_on_error: true
+                capture_diagnostics: always
+                run: |
+                  set -eu
+                  exec > "$OUTBOX/$TEST_LOG" 2>&1
+                  printf 'Allocation: %s\n' "${C2J_EXECUTION_BASE:-unreported}"
+                  printf 'Candidate HEAD: '; git rev-parse HEAD
+                  platform="$(uname -s) $(uname -m)"
+                  printf 'Platform: %s (expected %s)\n' "$platform" "$TEST_PLATFORM"
+                  test "$platform" = "$TEST_PLATFORM"
+                  for tool in go node npm pnpm uv python3; do
+                    command -v "$tool" || { printf 'Missing mandatory test tool: %s\n' "$tool"; exit 1; }
+                    if [ "$tool" = go ]; then go version; else "$tool" --version; fi
+                  done
+                  test "$(go env GOVERSION)" = go1.26.1
+                  case "$(node --version)" in v24.*) ;; *) printf 'Requires Node major 24\n'; exit 1 ;; esac
+                  for variable in ${!C2J_CURRENT_@} ${!C2J_CHILD_JOB_@} ${!C2J_WORKSPACE_@}; do
+                    unset "$variable"
+                  done
+                  unset C2J_JOBDB C2J_TENANT_ID C2J_OBJECT_OUTBOX C2J_TEST_SUBMIT_BINARY C2J_REQUIRE_EXECUTION_BASE_CATALOG
+                  scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
+                  trap "$VERIFY_CLEANUP" EXIT
+                  export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
+                  export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
+                  mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
+                  printf 'Started: '; date -u
+                  node .c2/recipes/hooks/build/verify-matrix.cjs
+                  printf '\nFinished: '; date -u
+                  printf 'Verify evidence complete\n'
+              env:
+                <<: &matrix_env
+                  GOPRIVATE: github.com/colony-2/*
+                  GOTOOLCHAIN: local
+                  GOFLAGS: -mod=readonly
+                  GOWORK: 'off'
+                  C2J_TEST_REAL_PNPM: "1"
+                  OUTBOX: "${{ context.environment.op.outbox }}"
+                  VERIFY_CLEANUP: &verify_cleanup |
+                    status=$?
+                    if ! { find "$scratch" -type d -exec chmod u+rwx '{}' + && rm -rf -- "$scratch"; }; then
+                      printf 'Could not clean verification scratch directory: %s\n' "$scratch" >&2
+                      if [ "$status" -eq 0 ]; then status=1; fi
+                    fi
+                    exit "$status"
+                C2J_REQUIRE_NATIVE_PNPM: "1"
+                TEST_PLATFORM: Linux aarch64
+                TEST_SHARD: all
+                TEST_LOG: ubuntu_arm64.log
+            catch: &command_failure
+              - when: "failure.kind != 'cancellation'"
+                continue:
+                  outputs:
+                    success: false
+                    exit_code: -1
+                    timed_out: "${{ failure.kind == 'timeout' }}"
+                    error_message: "${{ failure.message }}"
+          - id: ubuntu_amd64_compiler
+            op: command_execution
+            execution_needs:
+              base: 'ubuntu*amd64'
+              packages: *matrix_tools
+            inputs:
+              <<: *matrix_command
+              env:
+                <<: *matrix_env
+                C2J_REQUIRE_NATIVE_PNPM: "1"
+                TEST_PLATFORM: Linux x86_64
+                TEST_SHARD: compiler
+                TEST_LOG: ubuntu_amd64_compiler.log
+            catch: *command_failure
+          - id: ubuntu_amd64_packages
+            op: command_execution
+            execution_needs:
+              base: 'ubuntu*amd64'
+              packages: *matrix_tools
+            inputs:
+              <<: *matrix_command
+              env:
+                <<: *matrix_env
+                C2J_REQUIRE_NATIVE_PNPM: "1"
+                TEST_PLATFORM: Linux x86_64
+                TEST_SHARD: packages
+                TEST_LOG: ubuntu_amd64_packages.log
+            catch: *command_failure
+          - id: macos_arm64_heavy
+            op: command_execution
+            execution_needs:
+              base: 'macos*arm64'
+              packages: *matrix_tools
+            inputs:
+              <<: *matrix_command
+              env:
+                <<: *matrix_env
+                C2J_REQUIRE_NATIVE_PNPM: "0"
+                TEST_PLATFORM: Darwin arm64
+                TEST_SHARD: heavy
+                TEST_LOG: macos_arm64_heavy.log
+            catch: *command_failure
+          - id: macos_arm64_complement
+            op: command_execution
+            execution_needs:
+              base: 'macos*arm64'
+              packages: *matrix_tools
+            inputs:
+              <<: *matrix_command
+              env:
+                <<: *matrix_env
+                C2J_REQUIRE_NATIVE_PNPM: "0"
+                TEST_PLATFORM: Darwin arm64
+                TEST_SHARD: complement
+                TEST_LOG: macos_arm64_complement.log
+            catch: *command_failure
+          - id: macos_arm64_packages
+            op: command_execution
+            execution_needs:
+              base: 'macos*arm64'
+              packages: *matrix_tools
+            inputs:
+              <<: *matrix_command
+              env:
+                <<: *matrix_env
+                C2J_REQUIRE_NATIVE_PNPM: "0"
+                TEST_PLATFORM: Darwin arm64
+                TEST_SHARD: packages
+                TEST_LOG: macos_arm64_packages.log
+            catch: *command_failure
+          - id: targeted
+            execution_needs: {base: 'ubuntu*arm64'}
+            inputs:
+              api_version: "${{ inputs.api_version }}"
+              candidate: "${{ inputs.candidate }}"
+              base: "${{ inputs.base }}"
+            state:
+              initial: check_environment
+              states:
+                check_environment:
+                  id: check_environment
+                  op: command_execution
+                  execution_needs: {packages: *matrix_tools}
+                  inputs:
+                    shell: bash
+                    working_directory: "${{ context.environment.op.worktree_path }}"
+                    timeout: 2m
+                    continue_on_error: true
+                    capture_diagnostics: always
+                    env:
+                      GOPRIVATE: github.com/colony-2/*
+                      GOTOOLCHAIN: local
+                      GOFLAGS: -mod=readonly
+                      OUTBOX: "${{ context.environment.op.outbox }}"
+                      API_VERSION: "${{ inputs.api_version }}"
+                      CANDIDATE: "${{ inputs.candidate }}"
+                      BASE: "${{ inputs.base }}"
+                    run: |
+                      set -eu
+                      exec > "$OUTBOX/environment.log" 2>&1
+                      printf 'Candidate: %s\nBase: %s\n' "$CANDIDATE" "$BASE"
+                      printf 'Local platform: '; uname -s -m || true
+                      printf 'Observed HEAD: '; git rev-parse HEAD
+                      printf 'Allocation: %s\n' "${C2J_EXECUTION_BASE:-unreported}"
+                      printf 'Started: '; date -u
+                      bad=0
+                      if [ "$(uname -s -m)" != 'Linux aarch64' ]; then
+                        printf 'Native pnpm acceptance requires Linux aarch64.\n'; bad=1
+                      fi
+                      # Preserve the completed provenance gate for the selected architecture.
+                      if [ ! -r /proc/self/maps ]; then
+                        printf 'Missing process maps for native acceptance provenance.\n'; bad=1
+                      elif grep -E '/run/rosetta/rosetta|/qemu-x86_64|/qemu-aarch64' /proc/self/maps; then
+                        printf 'Native pnpm acceptance failed: emulated executor; native execution is required.\n'; bad=1
+                      fi
+                      if [ "$API_VERSION" != c2.build-hook/v1 ]; then
+                        printf 'Unsupported API version: %s\n' "$API_VERSION"; bad=1
+                      fi
+                      for tool in bash git make go node npm npx pnpm; do
+                        if ! command -v "$tool"; then printf 'Missing mandatory tool: %s\n' "$tool"; bad=1; fi
+                      done
+                      if command -v go >/dev/null; then
+                        go version || bad=1
+                        if [ "$(go env GOVERSION)" != go1.26.1 ]; then printf 'Requires Go 1.26.1\n'; bad=1; fi
+                      fi
+                      if command -v node >/dev/null; then
+                        node --version || bad=1
+                        case "$(node --version)" in v24.*) ;; *) printf 'Requires Node major 24\n'; bad=1 ;; esac
+                      fi
+                      if command -v npm >/dev/null; then npm --version || bad=1; fi
+                      if command -v npx >/dev/null; then npx --version || bad=1; fi
+                      if command -v pnpm >/dev/null; then pnpm --version || bad=1; fi
+                      bash --version | head -n 1 || true
+                      git --version || true
+                      make --version | head -n 1 || true
+                      if command -v docker >/dev/null; then
+                        docker version || printf 'Optional Docker daemon unavailable; tests may skip Docker coverage.\n'
+                      else
+                        printf 'Optional Docker absent; tests may skip Docker coverage.\n'
+                      fi
+                      printf 'Environment gate exit: %s\n' "$bad"
+                      test "$bad" -eq 0
+                      printf '\nVerify evidence complete\n'
+                  catch: *command_failure
+                  transitions:
+                    - to: check_modules
+                      when: "jq(states.check_environment.outputs, '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true"
+                check_modules:
+                  id: check_modules
+                  op: command_execution
+                  inputs:
+                    shell: bash
+                    working_directory: "${{ context.environment.op.worktree_path }}"
+                    timeout: 5m
+                    continue_on_error: true
+                    capture_diagnostics: always
+                    env:
+                      GOPRIVATE: github.com/colony-2/*
+                      GOTOOLCHAIN: local
+                      GOFLAGS: -mod=readonly
+                      OUTBOX: "${{ context.environment.op.outbox }}"
+                      VERIFY_CLEANUP: *verify_cleanup
+                    run: |
+                      set -eu
+                      scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
+                      trap "$VERIFY_CLEANUP" EXIT
+                      export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
+                      export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
+                      mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
+                      exec > "$OUTBOX/modules.log" 2>&1
+                      printf 'Allocation: %s\n' "${C2J_EXECUTION_BASE:-unreported}"
+                      printf 'Candidate HEAD: '; git rev-parse HEAD
+                      printf 'Started: '; date -u
+                      make check-mod
+                      # The published server fixture has its own dependency, not a root pin upgrade.
+                      go -C cmd/c2j/testdata/input-history-server mod tidy -diff
+                      printf '\nFinished: '; date -u
+                      printf 'Verify evidence complete\n'
+                  catch: *command_failure
+                  transitions:
+                    - to: targeted_checks
+                targeted_checks:
+                  inputs:
+                    candidate: "${{ inputs.candidate }}"
+                  parallel:
+                    mode: wait_all
+                    branches:
+                      - id: target_runtime
+                        op: command_execution
+                        execution_needs: {packages: *matrix_tools}
+                        inputs:
+                          shell: bash
+                          working_directory: "${{ context.environment.op.worktree_path }}"
+                          # Cold builds and serial acceptance gates have independent package deadlines.
+                          timeout: 120m
+                          continue_on_error: true
+                          capture_diagnostics: always
+                          env:
+                            GOPRIVATE: github.com/colony-2/*
+                            GOTOOLCHAIN: local
+                            GOFLAGS: -mod=readonly
+                            # Real private dependency builds and arm64 readiness and offline correctness.
+                            C2J_TEST_REAL_PNPM: "1"
+                            C2J_REQUIRE_NATIVE_PNPM: "1"
+                            C2J_TIMED_EAGAIN_CANDIDATE: "${{ inputs.candidate }}"
+                            TEST_LOG: target_runtime.log
+                            OUTBOX: "${{ context.environment.op.outbox }}"
+                            VERIFY_CLEANUP: *verify_cleanup
+                          run: |
+                            set -eu
+                            scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
+                            trap "$VERIFY_CLEANUP" EXIT
+                            export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
+                            export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
+                            mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
+                            exec > "$OUTBOX/$TEST_LOG" 2>&1
+                            printf 'Allocation: %s\n' "${C2J_EXECUTION_BASE:-unreported}"
+                            printf 'Candidate HEAD: '; git rev-parse HEAD
+                            printf 'Started: '; date -u
+                            test "$(uname -s -m)" = 'Linux aarch64'
+                            test -r /proc/self/maps
+                            if grep -E '/run/rosetta/rosetta|/qemu-x86_64|/qemu-aarch64' /proc/self/maps; then
+                              printf 'Native pnpm acceptance failed: emulated executor; native execution is required.\n'; exit 1
+                            fi
+                            for tool in bash git make go node npm npx pnpm; do command -v "$tool"; done
+                            test "$(go env GOVERSION)" = go1.26.1
+                            go version
+                            node --version
+                            case "$(node --version)" in v24.*) ;; *) printf 'Requires Node major 24\n'; exit 1 ;; esac
+                            pnpm --version
+                            # Tests create their own embedded jobs; never inherit this live job's identity.
+                            # Preserve the scoped Git credential socket and tool/cache environment.
+                            for variable in ${!C2J_CURRENT_@} ${!C2J_CHILD_JOB_@} ${!C2J_WORKSPACE_@}; do
+                              unset "$variable"
+                            done
+                            unset C2J_JOBDB C2J_TENANT_ID C2J_OBJECT_OUTBOX C2J_TEST_SUBMIT_BINARY C2J_REQUIRE_EXECUTION_BASE_CATALOG
+                            export GOWORK=off
+                            # Real object maintenance must not break native local workspaces.
+                            # Require every control to run; missing compiler/interposition is not a pass.
+                            clone_status=0
+                            go test -mod=readonly -race -count=1 -json -timeout=5m ./pkg/git/gitshallow -run '^TestCloneDuringRepack$' > "$scratch/clone-repack.json" || clone_status=$?
+                            cat "$scratch/clone-repack.json"
+                            test "$clone_status" -eq 0
+                            node - "$scratch/clone-repack.json" <<'JS'
+                            const fs = require('node:fs');
+                            const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+                            const pkg = 'github.com/colony-2/c2j/pkg/git/gitshallow';
+                            for (const name of ['filesystem-control', 'transport-control', 'helper', 'deleted-filesystem-source', 'deleted-transport-source', 'cancelled-helper', 'managed-repack', 'deleted-managed-source', 'cancelled-managed']) {
+                              const test = 'TestCloneDuringRepack/' + name;
+                              const actions = events.filter(event => event.Package === pkg && event.Test === test &&
+                                ['run', 'pass', 'skip', 'fail'].includes(event.Action)).map(event => event.Action);
+                              if (actions.length !== 2 || actions[0] !== 'run' || actions[1] !== 'pass') {
+                                throw new Error('Clone maintenance acceptance missing, skipped or failed: ' + test);
+                              }
+                            }
+                            JS
+                            # Native retained history must pass through the built CLI and live helper.
+                            go build -mod=readonly -o "$scratch/c2j-input-history" ./cmd/c2j
+                            export C2J_TEST_INPUT_HISTORY_BINARY="$scratch/c2j-input-history"
+                            input_history_status=0
+                            go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/jobinputs ./pkg/input ./pkg/input/historybridge ./pkg/executionruntime ./pkg/childbroker ./cmd/c2j/internal/cmd ./cmd/c2j/internal/runjob ./pkg/recipetest ./cmd/c2j -run '^(TestHistory|TestInputHistory)' > "$scratch/input-history.json" || input_history_status=$?
+                            cat "$scratch/input-history.json"
+                            node - "$scratch/input-history.json" <<'JS'
+                            const fs = require('node:fs');
+                            const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+                            const required = {
+                              'pkg/jobinputs': ['TestInputHistoryProtocol', 'TestInputHistoryVerifiedBytes', 'TestInputHistoryBlockedCancellation'],
+                              'pkg/input': ['TestHistorySQLiteRetainedWaitSnapshotsAndProducerBytes'],
+                              'pkg/input/historybridge': ['TestInputHistoryAdapterSnapshotsAndAuthority', 'TestInputHistoryPrivateRestoreFailures', 'TestInputHistoryConcurrentReaderIsolation'],
+                              'pkg/executionruntime': ['TestInputHistoryLeaseLifetime', 'TestInputHistoryRenewalPreservesAuthority', 'TestInputHistoryActiveTaskCancellation', 'TestInputHistoryCachedOperationsLifetime'],
+                              'pkg/childbroker': ['TestInputHistoryHelperAuthenticationAndClaims', 'TestInputHistoryHelperFinalAuthority', 'TestInputHistoryHelperTransport', 'TestInputHistoryHelperExpiredLifetimeBeforeDispatch', 'TestInputHistoryHelperExpiredLifetimeBeforeDispatch/request-canceled/list', 'TestInputHistoryHelperExpiredLifetimeBeforeDispatch/request-canceled/show', 'TestInputHistoryHelperExpiredLifetimeBeforeDispatch/request-canceled/artifact'],
+                              'cmd/c2j/internal/cmd': ['TestInputHistoryAtomicFiles', 'TestInputHistoryCLIValidation'],
+                              'cmd/c2j/internal/runjob': ['TestInputHistoryRunnerComposition'],
+                              'pkg/recipetest': ['TestInputHistoryRecipeTestComposition'],
+                              'cmd/c2j': ['TestInputHistoryCLIProcessRetainedRecords', 'TestInputHistoryCLIProcessTransport', 'TestInputHistoryCLIProcessAuthorityBeforeCompletion', 'TestInputHistoryCLIProcessRemoteOrigin', 'TestInputHistoryCLIProcessRetainedRecords/published-http', 'TestInputHistoryCLIProcessRemoteOrigin/denied', 'TestInputHistoryCLIProcessRemoteOrigin/wrapped-denied', 'TestInputHistoryCLIProcessRemoteOrigin/producer-denied', 'TestInputHistoryCLIProcessRemoteOrigin/producer-open-denied', 'TestInputHistoryCLIProcessRemoteOrigin/short', 'TestInputHistoryCLIProcessRemoteOrigin/legacy-server-denial']
+                            };
+                            for (const [suffix, names] of Object.entries(required)) {
+                              const pkg = 'github.com/colony-2/c2j/' + suffix;
+                              for (const name of names) {
+                                const rows = events.filter(e => e.Package === pkg && (e.Test === name || (e.Test || '').startsWith(name + '/')));
+                                if (!rows.some(e => e.Test === name && e.Action === 'pass') || rows.some(e => e.Action === 'skip' || e.Action === 'fail')) {
+                                  throw new Error('Retained input history acceptance missing, skipped or failed: ' + pkg + '/' + name);
+                                }
+                              }
+                            }
+                            if (events.some(e => /^(TestHistory|TestInputHistory)/.test(e.Test || '') && (e.Action === 'skip' || e.Action === 'fail'))) {
+                              throw new Error('Retained input history required coverage failed or skipped');
+                            }
+                            JS
+                            test "$input_history_status" -eq 0
+                            go test -race -mod=readonly -count=1 -timeout=10m ./pkg/jobinputs ./pkg/input/historybridge ./pkg/executionruntime ./pkg/childbroker -run '^TestInputHistory'
+                            unset C2J_TEST_INPUT_HISTORY_BINARY
+                            # Exact hidden-source restarts must pass through the lease-bound helper.
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/executionruntime -run '^TestLeaseBoundRestartHelperSubmission$'
+                            # Saved-diff transport must preserve existing artifact-read diagnostics.
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/executionruntime -run '^TestTaskInspectionUsesBackendReadPermissions$'
+                            # Keep helper and inspection first; probe task/lease transitions and prompt cancellation.
+                            go test -mod=readonly -race -count=1 -v -timeout=10m ./cmd/c2j/internal/cmd ./cmd/c2j/internal/runjob ./pkg/task ./pkg/executionruntime ./pkg/worker/ops ./pkg/ops/extensions -run '^TestHealth|^TestPrompt'
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipe ./pkg/task ./pkg/jobdbschema ./pkg/starter ./pkg/worker/compiler -run '^TestRecipeStatus'
+                            # Workspace preparation must retain spawn causes and failed Git diagnostics.
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/git/common -run '^TestResourceRetryValidation'
+                            # Race-check durable backoff, process-tree cleanup and real Git child-fork failure.
+                            go test -mod=readonly -race -count=1 -v -timeout=5m ./internal/resourceretry ./pkg/ops/process ./pkg/ops/extensions ./pkg/worker/ops ./pkg/worker/compiler ./pkg/executionruntime ./pkg/metricsruntime -run '^TestResourceRetry'
+                            # Require healthy Nix resume, configured-store setup, and checked prefetch cleanup.
+                            C2J_REQUIRE_TOOL_DISK_NIX=1 go test -mod=readonly -race -count=1 -v -timeout=5m ./pkg/toolenv ./pkg/ops/process ./pkg/executionruntime ./cmd/c2j/internal/runjob -run '^TestToolDisk'
+                            go test -mod=readonly -count=2 -v -tags=integration -timeout=5m ./internal/extensioneagain ./pkg/ops/extensions ./pkg/worker/compiler ./pkg/worker/ops ./pkg/executionruntime -run '^TestExtensionEAGAIN(Decode|Exit77RequiresCapability|WakeMustMatch|SQLite|RecoverySQLite|TimedDecode|TimedPacing|TimedAdmissionIgnoresOtherTaskTypes|TimedLocalSelector)$'
+                            # Repeat cancellation, timeout and scheduler readiness regressions before the full suite.
+                            go test -mod=readonly -count=3 -v -tags=integration -timeout=5m ./pkg/childbroker ./pkg/worker/compiler ./pkg/executionruntime -run '^Test(JobInspectionExpiredLifetimeBeforeDispatch|MetricsHelperAuthenticationExactnessAndIncompleteHistory|ExtensionWaitManifestTimeout|InputHistoryHelperExpiredLifetimeBeforeDispatch|ExtensionWaitReadinessClockRecheck)$'
+                            # Check raw CEL rejection and sequence behavior in both recipe-test runners before writes/effects.
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/jobsemantics ./pkg/recipe ./pkg/template ./pkg/starter ./pkg/worker/compiler ./pkg/recipetest -run '^TestExactJobQuotedMarker|^TestSequenceNodeWhen'
+                            # Gate exact-job admission, include/restart interpretation and original receipts.
+                            # Replay committed legacy receipts through the pinned two-module backend fixture; never strip mode.
+                            # Include typed raw-CEL preflight, precision-preserving reservations and frozen repository assertions.
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/jobref ./pkg/jobsemantics ./pkg/recipe ./pkg/jobcontext ./pkg/template ./pkg/ops/recipe ./pkg/starter ./pkg/recipejob ./pkg/jobdbschema ./pkg/jobrecovery ./cmd/c2j/internal/swfruntime ./pkg/story/... ./pkg/childbroker ./pkg/worker/compiler ./pkg/worker/ops ./cmd/c2j/internal/cmd -run '^TestExactJob|^TestHistoricalGoalIdentityExecutionRestartAndReplay$|^TestSubmitterPreservesPersistedSchemaSelector$|^TestChildSubmissionIdentity'
+                            # Reconcile current goal-free output with legacy receipts without losing ownership checks.
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipetest -run '^TestScenarioSubmissionRefContract$|^TestScenarioBindingRejectsUnprovedIdentity$'
+                            # Exercise exact-job fixture waits, independent submission restarts and protected context.
+                            go test -mod=readonly -count=1 -v -tags=integration -timeout=5m ./cmd/c2j/internal/testjob ./pkg/recipetest ./pkg/story ./pkg/worker/commandop -run '^TestNativeRuntimeSubmitsAndAwaitsChild$|^TestOrderingUnreachableGateWithoutBarrier$|^TestSubmission(RestartRerunsSetup|OnlyRestartExecution)$|^TestCommandExecutionActivity_Execute_InjectsProtectedCurrentJobEnv$'
+                            # Extension waits must discard before publication and survive durable scheduling.
+                            # Include the harness's gate fixture so evidence-contract drift fails here.
+                            # Record actual subtests; a successful command with no collected cases is insufficient.
+                            wait_status=0
+                            go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/extensionwait ./pkg/ops/extensions ./pkg/worker/ops ./pkg/metricsruntime ./pkg/secrets ./pkg/executionruntime ./pkg/worker/compiler ./pkg/childbroker ./pkg/recipetest -run '^TestExtensionWait' > "$scratch/extension-waits.jsonl" 2> "$scratch/extension-waits.stderr" || wait_status=$?
+                            cat "$scratch/extension-waits.jsonl"
+                            cat "$scratch/extension-waits.stderr"
+                            test "$wait_status" -eq 0
+                            node - "$scratch/extension-waits.jsonl" <<'JS'
+                            const fs = require('node:fs');
+                            const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+                            for (const name of ['extensionwait', 'ops/extensions', 'worker/ops', 'metricsruntime', 'secrets', 'executionruntime', 'worker/compiler', 'childbroker', 'recipetest']) {
+                              const pkg = 'github.com/colony-2/c2j/pkg/' + name;
+                              const tests = events.filter(e => e.Package === pkg && /^TestExtensionWait/.test(e.Test || ''));
+                              const runs = tests.filter(e => e.Action === 'run');
+                              if (!runs.length || runs.some(e => !tests.some(done => done.Test === e.Test && done.Action === 'pass')) || tests.some(e => e.Action === 'skip' || e.Action === 'fail')) {
+                                throw new Error('Extension wait acceptance missing, skipped or failed: ' + pkg);
+                              }
+                            }
+                            // Require the repeated supplied-lease path and early-timer readiness probe.
+                            for (const test of ['TestExtensionWaitCompilerBeyond64', 'TestExtensionWaitCompilerReadiness']) {
+                              const rows = events.filter(e => e.Package === 'github.com/colony-2/c2j/pkg/worker/compiler' && e.Test === test);
+                              if (!rows.some(e => e.Action === 'run') || !rows.some(e => e.Action === 'pass')) {
+                                throw new Error('Compiler scheduler readiness acceptance missing: ' + test);
+                              }
+                            }
+                            // Admission rejects different exact targets and retired goal syntax before activation.
+                            for (const backend of ['toy', 'sqlite', 'remote']) {
+                              for (const target of ['job_target', 'goal_target']) {
+                                const test = 'TestExtensionWaitBindingAdmission/' + backend + '/' + target;
+                                const eventsForTest = events.filter(e => e.Package === 'github.com/colony-2/c2j/pkg/executionruntime' && e.Test === test);
+                                if (!eventsForTest.some(e => e.Action === 'run') || !eventsForTest.some(e => e.Action === 'pass')) {
+                                  throw new Error('Extension wait binding acceptance missing: ' + test);
+                                }
+                              }
+                            }
+                            JS
+                            # End extension-wait acceptance gate.
+                            # A package pass alone is not proof of the combined timed retry contract.
+                            if [[ ! "$C2J_TIMED_EAGAIN_CANDIDATE" =~ ^[a-f0-9]{40}$ ]] || [ "$(git rev-parse HEAD)" != "$C2J_TIMED_EAGAIN_CANDIDATE" ]; then
+                              printf '%s\n' 'Timed EAGAIN acceptance requires a full c2j candidate SHA matching the verify checkout.' >&2
+                              exit 1
+                            fi
+                            C2J_TIMED_EAGAIN_JOBDB=$(go list -mod=readonly -m github.com/colony-2/jobdb)
+                            if [ "$C2J_TIMED_EAGAIN_JOBDB" != 'github.com/colony-2/jobdb v0.0.99-0.20261128034740-f1491c13eb50' ]; then
+                              printf 'Timed EAGAIN acceptance requires the agreed JobDB revision f1491c13eb5092d2985882a0ee052829d030479d; the checkout resolves %s. The SQLite suite was not run.\n' \
+                                "$C2J_TIMED_EAGAIN_JOBDB" >&2
+                              exit 1
+                            fi
+                            export C2J_TIMED_EAGAIN_JOBDB
+                            timed_retry_status=0
+                            go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/executionruntime -run '^TestExtensionEAGAINTimedContinuationSQLite$' > "$scratch/timed-eagain.jsonl" 2> "$scratch/timed-eagain.stderr" || timed_retry_status=$?
+                            cat "$scratch/timed-eagain.jsonl" "$scratch/timed-eagain.stderr"
+                            test "$timed_retry_status" -eq 0
+                            node - "$scratch/timed-eagain.jsonl" <<'JS'
+                            const fs = require('node:fs');
+                            const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+                            const pkg = 'github.com/colony-2/c2j/pkg/executionruntime';
+                            const suite = 'TestExtensionEAGAINTimedContinuationSQLite';
+                            if (events.some(event => !event || typeof event !== 'object' || Array.isArray(event) ||
+                                typeof event.Action !== 'string' || (typeof event.Package !== 'string' && typeof event.ImportPath !== 'string'))) {
+                              throw new Error('Timed EAGAIN acceptance has a malformed event');
+                            }
+                            const required = [
+                              'pacing_below_300s', 'pacing_at_300s', 'pacing_above_300s', 'capped_jitter',
+                              'provider_floor_in_band', 'provider_floor_overtakes_band', 'provider_floor_below_cap',
+                              'provider_floor_at_cap', 'provider_floor_above_cap', 'provider_floor_reaches_cutoff',
+                              'cancel_parked', 'cancel_queued', 'expire_parked', 'expire_queued', 'expire_at_launch',
+                              'shorter_enclosing_deadline', 'healthy_admitted_past_cutoff', 'lease_release_and_blocked_dependents',
+                              'persist_replacement', 'abandon_replacement', 'interrupted_timer_commit', 'lost_handoff_ack',
+                              'unsupported_initial_route', 'unsupported_resume_route',
+                            ];
+                            const cases = events.filter(e => e.Package === pkg && (e.Test === suite || e.Test?.startsWith(suite + '/')));
+                            if (cases.some(e => e.Action === 'fail' || e.Action === 'skip')) {
+                              throw new Error('Timed EAGAIN acceptance has a failed or skipped case');
+                            }
+                            for (const test of [suite, ...required.map(name => suite + '/' + name)]) {
+                              const actions = cases.filter(e => e.Test === test && ['run', 'pass'].includes(e.Action)).map(e => e.Action);
+                              if (actions.join(',') !== 'run,pass') throw new Error('Timed EAGAIN acceptance missing a run or pass: ' + test);
+                            }
+                            const pkgActions = events.filter(e => e.Package === pkg && !e.Test && ['start', 'pass', 'fail', 'skip'].includes(e.Action)).map(e => e.Action);
+                            if (pkgActions.join(',') !== 'start,pass') throw new Error('Timed EAGAIN acceptance needs package success');
+                            const candidate = process.env.C2J_TIMED_EAGAIN_CANDIDATE;
+                            const jobdb = 'f1491c13eb5092d2985882a0ee052829d030479d';
+                            if (!/^[a-f0-9]{40}$/.test(candidate) ||
+                                process.env.C2J_TIMED_EAGAIN_JOBDB !== 'github.com/colony-2/jobdb v0.0.99-0.20261128034740-f1491c13eb50') {
+                              throw new Error('Timed EAGAIN acceptance needs the exact c2j candidate and approved JobDB');
+                            }
+                            const provenance = cases.filter(e => e.Test === suite && e.Action === 'output' && e.Output?.includes('timed-eagain provenance '));
+                            if (provenance.length !== 1 || !provenance[0].Output.trim().endsWith(
+                                'timed-eagain provenance build=' + candidate + ' dirty=false jobdb=' + jobdb + ' backend=sqlite')) {
+                              throw new Error('Timed EAGAIN acceptance did not record a clean matching build and SQLite pin');
+                            }
+                            if (!cases.some(e => e.Action === 'output' && e.Output?.trim().endsWith('timed-eagain roles orchestrator=recipe task_worker=extension_execution:extension_execution'))) {
+                              throw new Error('Timed EAGAIN acceptance did not execute both worker roles');
+                            }
+                            JS
+                            unset C2J_TIMED_EAGAIN_JOBDB
+                            # Verify bounded Git descendant cleanup and diagnostic identity before broad checks.
+                            go test -mod=readonly -race -count=1 -v -tags=integration -timeout=5m ./pkg/jobinspect -run '^TestChanges(J30J32GitDiagnosticIdentity|J32L07GitProcessGroupCleanup|J30L07RepositoryTransferCleanup|ProcessExitObservation)$'
+                            # Expired inspection scopes must not enter storage while shutdown is pending.
+                            go test -mod=readonly -count=10 -v -timeout=2m ./pkg/childbroker -run '^(TestJobInspectionCancelledAdmission|TestMetricsHelperAuthenticationExactnessAndIncompleteHistory|TestJobInspectionAuthentication)$'
+                            # Process-group signals precede descendant exit; verify bounded cleanup observation.
+                            go test -mod=readonly -count=3 -v -timeout=3m ./pkg/jobinspect -run '^TestChanges(J30L07RepositoryTransferCleanup|J32L07GitProcessGroupCleanup|J30J32GitDiagnosticIdentity|J32L08CancelArrivingArtifact)$'
+                            # Real late-output functions must start before deadline/cancellation cleanup is exercised.
+                            go test -mod=readonly -count=3 -v -timeout=5m ./pkg/worker/compiler -run '^TestLateIncludeOutputProcessLifetime$'
+                            # Check native recovery and shell expectations against the same hook.
+                            go test -mod=readonly -count=1 -v -timeout=2m ./pkg/worker/compiler -run '^TestVerifyHook'
+                            # Validate this hook's native scenario contract before expensive suites.
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipetest -run '^TestPnpmVerifyHook$'
+                            # Require named catalog checks, actual CLI process exits and no skipped acceptance.
+                            export C2J_TEST_EXECUTION_BASES_BINARY="$scratch/c2j-input-history"
+                            catalog_status=0
+                            go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/execution ./pkg/executioncatalog ./pkg/executionruntime ./pkg/gitprofile ./pkg/starter ./pkg/recipejob ./pkg/childbroker ./pkg/jobdbschema ./pkg/worker/compiler ./cmd/c2j/internal/cmd ./cmd/c2j/internal/runjob ./cmd/c2j/internal/submitjob ./cmd/c2j -run '^TestExecutionBaseCatalog' > "$scratch/execution-bases.json" || catalog_status=$?
+                            cat "$scratch/execution-bases.json"
+                            if [ "$catalog_status" -ne 0 ]; then exit "$catalog_status"; fi
+                            node - "$scratch/execution-bases.json" <<'JS'
+                            const fs = require('node:fs');
+                            const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+                            const required = {
+                              "pkg/execution": ["TestExecutionBaseCatalogSchema", "TestExecutionBaseCatalogMatching"],
+                              "pkg/executioncatalog": ["TestExecutionBaseCatalogFreshPolicy", "TestExecutionBaseCatalogCompletePolicy"],
+                              "pkg/executionruntime": ["TestExecutionBaseCatalogCompleteRuntime", "TestExecutionBaseCatalogCompleteCallbacks", "TestExecutionBaseCatalogRestoredDefaultsBeforeInstaller", "TestExecutionBaseCatalogFinalPublicationWithdrawalRestoresCandidate", "TestExecutionBaseCatalogFencesReadAgainstLeaseLoss"],
+                              "pkg/gitprofile": ["TestExecutionBaseCatalogScopedDiscoveryAndHiding", "TestExecutionBaseCatalogScopeFencesInflightDiscovery", "TestExecutionBaseCatalogForkFencesInflightDiscovery"],
+                              "pkg/starter": ["TestExecutionBaseCatalogPublicationAndPurePreparation", "TestExecutionBaseCatalogRestartInitialDemand", "TestExecutionBaseCatalogRestartCompleteRequirements", "TestExecutionBaseCatalogDisabledOCI"],
+                              "pkg/recipejob": ["TestExecutionBaseCatalogLibraryRequiredAndZeroPolicy", "TestExecutionBaseCatalogLibraryCompleteRequirements"],
+                              "pkg/childbroker": ["TestExecutionBaseCatalogOrdinaryAndSelectedBroker"],
+                              "pkg/jobdbschema": ["TestExecutionBaseCatalogSchemaRegistrationRechecksPublication", "TestExecutionBaseCatalogEnginePassThrough"],
+                              "pkg/worker/compiler": ["TestExecutionBaseCatalogSerializedFailure", "TestExecutionBaseCatalogExtensionNegotiationRefusal"],
+                              "cmd/c2j/internal/cmd": ["TestExecutionBaseCatalogFocusedEdits", "TestExecutionBaseCatalogConditionalPublication", "TestExecutionBaseCatalogObservedSnapshotConflict", "TestExecutionBaseCatalogMutationSnapshotConflict", "TestExecutionBaseCatalogScopedCLIFormats"],
+                              "cmd/c2j/internal/runjob": ["TestExecutionBaseCatalogRequiredDriverAcquiredAndSupplied"],
+                              "cmd/c2j/internal/submitjob": ["TestExecutionBaseCatalogStandaloneSubmission"],
+                              "cmd/c2j": ["TestExecutionBaseCatalogCLIProcess", "TestExecutionBaseCatalogCLIProcess/E01_E02_focused_session", "TestExecutionBaseCatalogCLIProcess/E01_C13_helper_and_denials", "TestExecutionBaseCatalogCLIProcess/E01_unavailable_authority"]
+                            };
+                            for (const [suffix, names] of Object.entries(required)) {
+                              const pkg = 'github.com/colony-2/c2j/' + suffix;
+                              for (const name of names) {
+                                const rows = events.filter(e => e.Package === pkg && (e.Test === name || (e.Test || '').startsWith(name + '/')));
+                                if (!rows.some(e => e.Test === name && e.Action === 'run') || !rows.some(e => e.Test === name && e.Action === 'pass') || rows.some(e => e.Action === 'skip' || e.Action === 'fail')) {
+                                  throw new Error('Execution base acceptance missing, skipped or failed: ' + pkg + '/' + name);
+                                }
+                              }
+                            }
+                            if (events.some(e => /^TestExecutionBaseCatalog/.test(e.Test || '') && (e.Action === 'skip' || e.Action === 'fail'))) {
+                              throw new Error('Execution base acceptance failed or skipped');
+                            }
+                            JS
+                            unset C2J_TEST_EXECUTION_BASES_BINARY
+                            # Submission text must be recorded while only declared fields reach recipes.
+                            # Upgrade disposable legacy submission copies before replay/restart.
+                            go test -mod=readonly -count=3 -v -timeout=2m ./pkg/worker/compiler -run '^TestRecipeSubmissionInputsHistoricalReplayAndRestart$'
+                            go test -mod=readonly -count=1 -v -timeout=10m ./pkg/recipe ./pkg/worker/compiler ./pkg/recipejob ./pkg/recipetest ./pkg/childbroker ./pkg/starter ./cmd/c2j/internal/submitjob -run '^TestRecipeSubmissionInputs|^TestSelectedBrokerRealDispatchAndReplay$|^TestExplicitTitle(Selection|TransportAndDescriptor)$|^TestSubmissionPrompt|^Test(Title|LoadInputs)'
+                            # Fail early on compact failure formatting, persisted messages and real CLI output.
+                            # Keep named command outcomes visible across repeated success/continue cases.
+                            go test -mod=readonly -count=25 -v -timeout=60s ./pkg/worker/commandop -run '^TestCommandDiagnosticsDoNotChangeSuccessOrContinue$'
+                            go test -count=1 -v -timeout=10m ./pkg/ops/executiondiag ./pkg/ops/process ./pkg/recipe ./pkg/worker/commandop ./pkg/ops/extensions ./pkg/worker/ops ./pkg/worker/compiler ./cmd/c2j -run 'Test(Compact|ExecutionFailurePresentation|Capture|ExecuteProcessMasksDynamicallyResolvedGitCredentials|CommandCompact|CommandFailure|CommandDiagnostic|ExtensionCompact|ExtensionAutomatic|ExtensionCancellation|ExtensionCollectionFailure|ExtensionResultFailureReasons|ExecutionRequired|PreparedCompletion|CommandDiagnosticsNestedCatchResumeAndReplay|ExtensionExecutionLogCatchAndReplay|TaskWorkerCompact|WithLeaseCLIErrorOutput|VerifyHook)'
+                            # Exercise stamped run modes and lease diagnostics before the broad suite.
+                            go test -mod=readonly -count=1 -v -tags=integration -timeout=10m ./cmd/c2j -run '^Test(ReleaseBuildRecordsConsumerVersions|WithLeaseCLIErrorOutput)$'
+                            # Preserve tool output through submit --run and both child-recipe fixture engines.
+                            go test -count=1 -v -tags=integration -timeout=10m ./cmd/c2j/internal/submitjob ./pkg/input/test-fixtures -run '^Test(Run_EmbedExtensionFailureCompletesWithOriginalError|RecipeFixtures)'
+                            # Gate direct-file subprocess acceptance and enclosing-schema conflicts (source/mocked Nix).
+                            go test -mod=readonly -count=1 -v -timeout=10m ./pkg/artifacts ./pkg/ops/extensions ./pkg/worker/ops ./pkg/worker/compiler -run '^TestArtifactFile|^TestNixOpDescriptionDoesNotInstall$'
+                            # A Docker skip is recorded as unavailable packaged coverage in summary.md.
+                            go test -mod=readonly -count=1 -v -timeout=12m ./pkg/worker/compiler -run '^TestRealNixArtifactFiles$'
+                            # Exercise broker-only process routing before the broader integration suite.
+                            go test -mod=readonly -count=1 -v -timeout=10m ./pkg/childbroker -run '^TestBrokerOnlyCLI'
+                            # Selected successors honor atomic goal admission and exact receipt replay.
+                            go test -mod=readonly -count=1 -v -timeout=10m ./pkg/childbroker ./cmd/c2j/internal/submitjob ./pkg/recipejob -run '^(TestSelectedBroker|TestSelectedCLI|TestSelectedGoal)'
+                            # Imported scripts must enter the initial Git tree with their execute
+                            # bits intact, then run without permission repairs or new commits.
+                            go test -count=1 -v -timeout=5m ./pkg/recipetest ./cmd/c2j/internal/testjob -run '^Test(FixtureSource|NativeRuntimeFixtureSourceModes)'
+                            go test -mod=readonly -count=1 -v -timeout=5m ./cmd/c2j/internal/submitjob -run '^TestSubmission'
+                            # Lease parentage and dependency metadata must pass real runtime, CLI and worker checks without skips.
+                            go build -mod=readonly -o "$scratch/c2j-parentage" ./cmd/c2j
+                            export C2J_TEST_SUBMIT_BINARY="$scratch/c2j-parentage"
+                            # Export failed test events before the scratch cleanup removes them.
+                            parentage_status=0
+                            go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./cmd/c2j/internal/submitjob ./pkg/childbroker ./pkg/executionruntime ./pkg/worker/compiler ./cmd/c2j/internal/cmd ./pkg/jobcontext ./pkg/worker/ops -run '^(TestSubmitterDependency|TestLeaseParentage|TestSubmissionRoute|TestSubmissionWaitBrokerLeaseRoutes|TestBrokerOnlyCLI|TestSelectedCLI|TestSelectedBroker|TestWorkerBrokerSubmitsIncomingAndLiveWorkspace|TestRun_BrokerSubmissionAndConfiguredImmediateExecution|TestSubmitHelp)' > "$scratch/parentage.json" 2> "$scratch/parentage.stderr" || parentage_status=$?
+                            cat "$scratch/parentage.json"
+                            cat "$scratch/parentage.stderr"
+                            if [ "$parentage_status" -ne 0 ]; then exit "$parentage_status"; fi
+                            node - "$scratch/parentage.json" <<'JS'
+                            const fs = require('node:fs');
+                            const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+                            const required = {
+                              'cmd/c2j/internal/submitjob': ['TestLeaseParentageMissingBroker', 'TestLeaseParentageStandalone', 'TestLeaseParentageBrokerBoundaries', 'TestSubmissionWaitBrokerLeaseRoutes', 'TestRun_BrokerSubmissionAndConfiguredImmediateExecution', 'TestSubmitterDependencyOptions'],
+                              'pkg/childbroker': ['TestBrokerOnlyCLI', 'TestLeaseParentageLostOrdinaryResponse', 'TestSubmitterDependencyBrokerValidation', 'TestSubmitterDependencyCLI', 'TestSubmitterDependencyRouteUsesURLPath'],
+                              'pkg/executionruntime': ['TestLeaseParentageSuppliedLease'],
+                              'pkg/worker/compiler': ['TestLeaseParentageWorkerCLI', 'TestWorkerBrokerSubmitsIncomingAndLiveWorkspace', 'TestSubmitterDependencyTaskContext', 'TestSubmitterDependencyWorkspace'],
+                              'cmd/c2j/internal/cmd': ['TestSubmitHelpPromotesConventions'],
+                              'pkg/jobcontext': ['TestSubmitterDependencyMerge'],
+                              'pkg/worker/ops': ['TestSubmitterDependencyCollection']
+                            };
+                            for (const [suffix, names] of Object.entries(required)) {
+                              const pkg = 'github.com/colony-2/c2j/' + suffix;
+                              for (const name of names) {
+                                const rows = events.filter(e => e.Package === pkg && (e.Test === name || (e.Test || '').startsWith(name + '/')));
+                                if (!rows.some(e => e.Test === name && e.Action === 'pass') || rows.some(e => e.Action === 'skip' || e.Action === 'fail')) {
+                                  throw new Error('Lease parentage or dependency metadata acceptance missing, skipped or failed: ' + pkg + '/' + name);
+                                }
+                              }
+                            }
+                            JS
+                            unset C2J_TEST_SUBMIT_BINARY
+                            # Fail early on literal Nix JSON compatibility and native activation.
+                            # Docker regressions retain their normal optional coverage; adopted
+                            # Ubuntu cold/warm acceptance runs separately with no skipped probes.
+                            go test -count=1 -v -timeout=10m ./internal/pathutil ./internal/portability ./pkg/shellcmd ./pkg/toolenv
+                            go test -count=1 -v -timeout=10m ./pkg/worker/compiler -run '^TestRealRepositoryNativePackages$'
+                            # Validate every unchanged c2ops declaration and native activation on
+                            # this Linux aarch64 allocation, including manager-free warm reuse.
+                            # Disposable signed-cache regressions above still require Docker;
+                            # this host check cannot establish their cold-store acceptance.
+                            C2J_TEST_C2OPS_LOCAL=1 go test -count=1 -v -timeout=15m ./pkg/toolenv -run '^TestRealC2opsEnvironment$'
+                            # Saved comparisons must execute assertions on every public surface.
+                            saved_diff_status=0
+                            go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/jobinspect ./pkg/childbroker ./cmd/c2j/internal/cmd ./cmd/c2j ./pkg/worker/compiler -run '^(TestWorkspaceDiff|ExampleWorkspaceDiff)' > "$scratch/saved-diff.json" || saved_diff_status=$?
+                            cat "$scratch/saved-diff.json"
+                            node - "$scratch/saved-diff.json" <<'JS'
+                            const fs = require('node:fs');
+                            const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+                            const packages = {
+                              'pkg/jobinspect': /^TestWorkspaceDiffNative/,
+                              'pkg/childbroker': /^TestWorkspaceDiffHelper/,
+                              'cmd/c2j/internal/cmd': /^TestWorkspaceDiffCLI_/,
+                              'cmd/c2j': /^TestWorkspaceDiffCLIProcess/,
+                              'pkg/worker/compiler': /^TestWorkspaceDiffCompiler/
+                            };
+                            for (const [name, native] of Object.entries(packages)) {
+                              const pkg = 'github.com/colony-2/c2j/' + name;
+                              const tests = events.filter(e => e.Package === pkg && /^(TestWorkspaceDiff|ExampleWorkspaceDiff)/.test(e.Test || ''));
+                              const runs = tests.filter(e => e.Action === 'run');
+                              if (!runs.some(e => native.test(e.Test)) || runs.some(e => !tests.some(done => done.Test === e.Test && done.Action === 'pass')) || tests.some(e => e.Action === 'skip' || e.Action === 'fail')) {
+                                throw new Error('Saved workspace-diff acceptance missing, skipped or failed: ' + pkg);
+                              }
+                            }
+                            // Require named recovery and review repairs even if selectors change.
+                            const regressions = {
+                              'pkg/jobinspect': ['TestWorkspaceDiffPatchlessObserverEvidence', 'TestWorkspaceDiffNativePatchlessObservers', 'TestWorkspaceDiffNativePatchlessObserverRejections', 'TestWorkspaceDiffNativePatchlessObserverSources', 'TestWorkspaceDiffNativePatchlessObserverAttemptsAndCutoffs', 'TestWorkspaceDiffNativeSerialHandoff/default', 'TestWorkspaceDiffNativeSerialHandoff/main', 'TestWorkspaceDiffNativeSerialHandoffRejections'],
+                              'pkg/worker/compiler': ['TestWorkspaceDiffCompilerReviewScopeWorkspace', 'TestWorkspaceDiffCompilerReviewFailedScope'],
+                              'pkg/childbroker': ['TestWorkspaceDiffHelperReviewResponseContract']
+                            };
+                            for (const [name, required] of Object.entries(regressions)) {
+                              for (const test of required) {
+                                if (!events.some(e => e.Package === 'github.com/colony-2/c2j/' + name && e.Test === test && e.Action === 'pass')) {
+                                  throw new Error('Saved workspace-diff review regression missing: ' + test);
+                                }
+                              }
+                            }
+                            for (const backend of ['SQLite', 'HTTP']) {
+                              for (const variant of ['omitted-parent', 'parent-present']) {
+                                for (const selection of ['producer', 'observer-one', 'observer-two', 'latest']) {
+                                  const test = `TestWorkspaceDiffNativePatchlessObservers/${backend}/${variant}/${selection}`;
+                                  if (!events.some(e => e.Package === 'github.com/colony-2/c2j/pkg/jobinspect' && e.Test === test && e.Action === 'pass')) {
+                                    throw new Error('Patchless observer recovery missing: ' + test);
+                                  }
+                                }
+                              }
+                            }
+                            JS
+                            test "$saved_diff_status" -eq 0
+                            printf '\nFinished: '; date -u
+                            printf 'Verify evidence complete\n'
+                        catch: *command_failure
+                      - id: target_scenarios
+                        op: command_execution
+                        execution_needs: {packages: *matrix_tools}
+                        inputs:
+                          shell: bash
+                          working_directory: "${{ context.environment.op.worktree_path }}"
+                          # Cold builds and serial acceptance gates have independent package deadlines.
+                          timeout: 120m
+                          continue_on_error: true
+                          capture_diagnostics: always
+                          env:
+                            GOPRIVATE: github.com/colony-2/*
+                            GOTOOLCHAIN: local
+                            GOFLAGS: -mod=readonly
+                            # Real private dependency builds and arm64 readiness and offline correctness.
+                            C2J_TEST_REAL_PNPM: "1"
+                            C2J_REQUIRE_NATIVE_PNPM: "1"
+                            C2J_TIMED_EAGAIN_CANDIDATE: "${{ inputs.candidate }}"
+                            TEST_LOG: target_scenarios.log
+                            OUTBOX: "${{ context.environment.op.outbox }}"
+                            VERIFY_CLEANUP: *verify_cleanup
+                          run: |
+                            set -eu
+                            scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
+                            trap "$VERIFY_CLEANUP" EXIT
+                            export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
+                            export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
+                            mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
+                            exec > "$OUTBOX/$TEST_LOG" 2>&1
+                            printf 'Allocation: %s\n' "${C2J_EXECUTION_BASE:-unreported}"
+                            printf 'Candidate HEAD: '; git rev-parse HEAD
+                            printf 'Started: '; date -u
+                            test "$(uname -s -m)" = 'Linux aarch64'
+                            test -r /proc/self/maps
+                            if grep -E '/run/rosetta/rosetta|/qemu-x86_64|/qemu-aarch64' /proc/self/maps; then
+                              printf 'Native pnpm acceptance failed: emulated executor; native execution is required.\n'; exit 1
+                            fi
+                            for tool in bash git make go node npm npx pnpm; do command -v "$tool"; done
+                            test "$(go env GOVERSION)" = go1.26.1
+                            go version
+                            node --version
+                            case "$(node --version)" in v24.*) ;; *) printf 'Requires Node major 24\n'; exit 1 ;; esac
+                            pnpm --version
+                            # Tests create their own embedded jobs; never inherit this live job's identity.
+                            # Preserve the scoped Git credential socket and tool/cache environment.
+                            for variable in ${!C2J_CURRENT_@} ${!C2J_CHILD_JOB_@} ${!C2J_WORKSPACE_@}; do
+                              unset "$variable"
+                            done
+                            unset C2J_JOBDB C2J_TENANT_ID C2J_OBJECT_OUTBOX C2J_TEST_SUBMIT_BINARY C2J_REQUIRE_EXECUTION_BASE_CATALOG
+                            export GOWORK=off
+                            # Check fresh embedded admission, existing store fences and project-scoped deletion.
+                            go test -mod=readonly -count=1 -v -timeout=3m ./internal/localruntime ./cmd/c2j/internal/swfruntime ./cmd/c2j/internal/deletejobs
+                            # Inventory actual consumer method sets, including integration fixtures.
+                            go test -count=1 -v -timeout=10m ./internal/retirementcheck
+                            # Fail early on registered squash recovery and fresh persisted refreshes.
+                            go test -mod=readonly -count=1 -v -timeout=3m ./pkg/git/squashrebasemerge ./pkg/worker/compiler -run '^TestStandaloneSquash'
+                            # Fail early on the real shallow-transport restore/persistence regression.
+                            go test -count=1 -v -timeout=2m ./pkg/git/gitstate -run '^TestRestore_MatchingHEADShallowBase'
+                            # Native scenario acceptance includes fresh workers and the built CLI.
+                            # Includes late-bound dispatch prohibitions and native admission targets.
+                            go test -race ./pkg/recipetest -run '^TestScenario' -count=1 -timeout=20m
+                            go build -o "$scratch/c2j" ./cmd/c2j
+                            "$scratch/c2j" test validate --file testdata/repros/fixture-source-modes/modes.test.yaml
+                            "$scratch/c2j" test run --file testdata/repros/fixture-source-modes/modes.test.yaml --out-dir "$scratch/fixture-source-modes"
+                            for suite in admission-ordering advancement cancellation worker-recovery standalone-squash-history; do
+                              fixture="pkg/recipetest/testdata/native-scenarios/$suite.test.json"
+                              case_timeout=90s
+                              if [ "$suite" = standalone-squash-history ]; then
+                                case_timeout=3m
+                                export GIT_TEMPLATE_DIR="$PWD/pkg/recipetest/testdata/native-scenarios/standalone-squash-template"
+                              fi
+                              "$scratch/c2j" test validate --file "$fixture"
+                              "$scratch/c2j" test run --file "$fixture" --parallelism 1 --case-timeout "$case_timeout" --out-dir "$scratch/native-$suite"
+                              unset GIT_TEMPLATE_DIR
+                            done
+                            # Fail early if an incompatible worker can destroy resumable jobs or
+                            # lose bounded diagnostics. Use the same tests for acquired/supplied leases.
+                            go test -count=1 -v -timeout=2m ./cmd/c2j/internal/runjob ./pkg/worker/compiler ./pkg/objects ./pkg/worker/ops -run '^(TestReplayWrongWorker|TestExecutionDiagnostic|TestInfrastructure|TestCheckpointInfrastructure|TestInvocationInfrastructure)'
+                            # Keep cancelled grouped reads and definite append rejections distinct
+                            # from infrastructure failures when adopting the JobDB preservation fix.
+                            go test -count=1 -v -timeout=2m ./pkg/worker/compiler -run '^TestGrouping(SuccessorWaitsAndNoWriteLease|BackendRejectionsNeverFallBack|TransportFailureDoesNotResubmit)$'
+                            go test -mod=readonly -count=1 -v -timeout=2m ./pkg/recipe ./pkg/worker/compiler -run '^TestParallel'
+                            go test -mod=readonly -race -count=1 -v -timeout=2m ./pkg/worker/compiler -run '^TestParallel(LaunchErrorClassification|RetriesUnavailableLaunchPreflight|InheritsTransition|InheritsScopedExecutionNeeds)$'
+                            # Retained-goal adoption, explicit legacy-copy migration and optional inbox reads.
+                            go test -mod=readonly -count=1 -v -tags=integration -timeout=5m ./internal/consumerfixture ./internal/localruntime ./pkg/executionruntime ./pkg/input ./pkg/joblist ./pkg/story ./pkg/story/live ./pkg/story/internal/service ./pkg/worker/compiler -run '^(TestC05RetainedServerCapabilities|TestSelectedSubmissionUsesTrustedLocalAdministrator|TestDAGPersistedSubmissionRelationships|TestHistorySQLiteCompilerLineage|TestIncludeHiddenSQLiteHTTP|TestInbox|TestStoryServicePreservesReconstructionErrorCauses|TestStoryReplay|TestRestartContinuesGoalAndReconcilesAfterWinning|TestGoalBrokerRestartReceiptReplay|TestRestartPreFix|TestResumePreFix|TestRestartContextUnfinishedHistory|TestHistoricalGoalIdentityExecutionRestartAndReplay|TestHookAbsentLegacy)'
+                            # Allow ancestor replies before child creation; reserve targets across provenance gaps.
+                            go test -mod=readonly -count=1 -v -timeout=2m ./pkg/recipetest -run '^(TestResponsePersistenceLegacyIsolation|TestResponsePersistenceScopeOnlyAfterLegacyWait|TestResponsePersistenceRootBeforeControlledChild|TestResponsePersistenceChildBeforeControlledGrandchild|TestResponsePersistenceLateChildLegacyIsolation|TestResponseSubmissionLegacyCannotBypassGate)$'
+                            # Exercise real selected SQLite submission faults and independent outcomes.
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipetest ./cmd/c2j/internal/testjob -run '^(TestResponsePersistence|TestResponseSubmission)'
+                            go test -mod=readonly -race -count=1 -timeout=10m ./pkg/recipetest -run '^(TestResponsePersistence|TestResponseSubmission)'
+                            go build -mod=readonly -o "$scratch/c2j-input-history" ./cmd/c2j
+                            "$scratch/c2j-input-history" test validate --file testdata/repros/native-response-persistence/response-persistence.test.yaml
+                            "$scratch/c2j-input-history" test run --file testdata/repros/native-response-persistence/response-persistence.test.yaml --out-dir "$scratch/response-persistence"
+                            if "$scratch/c2j-input-history" test run --file testdata/repros/native-response-persistence/unexpected-error.test.yaml --out-dir "$scratch/response-unexpected"; then
+                              printf 'Unexpected submission error incorrectly passed.\n'; exit 1
+                            fi
+                            node - "$scratch/response-unexpected/summary.json" <<'JS'
+                            const fs = require('node:fs');
+                            const r = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).results;
+                            const s = r[0]?.run?.runtime?.submissions?.[0];
+                            if (r.length !== 1 || r[0].status !== 'failed' || !s?.attempted || !s.api_error || s.complete || s.durable?.status !== 'absent' || !s.fault?.removed || s.fault.hits !== 1) {
+                              throw new Error('Unexpected submission error lacks failed acceptance and native evidence');
+                            }
+                            JS
+                            # Check the linked CLI as well as its packages: submissions must expose
+                            # every supported wait option in the executable being reviewed.
+                            go build -buildvcs=false -o "$scratch/c2j" ./cmd/c2j
+                            "$scratch/c2j" submit --help > "$scratch/submit-help.txt"
+                            for flag in --wait-job --wait-job-success --wait-goal --wait-until --submitter-dependency; do
+                              grep -q -- "$flag " "$scratch/submit-help.txt"
+                            done
+                            cat "$scratch/submit-help.txt"
+                            printf '\nFinished: '; date -u
+                            printf 'Verify evidence complete\n'
+                        catch: *command_failure
+                  outputs:
+                    branches:
+                      target_runtime:
+                        outputs: "${{ parallel.target_runtime.outputs }}"
+                        artifacts: "${{ parallel.target_runtime.artifacts }}"
+                      target_scenarios:
+                        outputs: "${{ parallel.target_scenarios.outputs }}"
+                        artifacts: "${{ parallel.target_scenarios.artifacts }}"
+                  catch: &join_failure
+                    - when: "failure.kind != 'cancellation'"
+                      continue:
+                        outputs:
+                          branches: "${{ jq(failure.attrs, '.parallel // {}') }}"
+                          error: "${{ failure.message }}"
+                  transitions:
+                    - to: check_skills
+                check_skills:
+                  id: check_skills
+                  op: command_execution
+                  execution_needs: {packages: *matrix_tools}
+                  inputs:
+                    shell: bash
+                    working_directory: "${{ context.environment.op.worktree_path }}"
+                    timeout: 5m
+                    continue_on_error: true
+                    capture_diagnostics: always
+                    env:
+                      GOPRIVATE: github.com/colony-2/*
+                      GOTOOLCHAIN: local
+                      GOFLAGS: -mod=readonly
+                      OUTBOX: "${{ context.environment.op.outbox }}"
+                      VERIFY_CLEANUP: *verify_cleanup
+                    run: |
+                      set -eu
+                      scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
+                      trap "$VERIFY_CLEANUP" EXIT
+                      export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
+                      export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
+                      mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
+                      exec > "$OUTBOX/skills.log" 2>&1
+                      printf 'Allocation: %s\n' "${C2J_EXECUTION_BASE:-unreported}"
+                      printf 'Candidate HEAD: '; git rev-parse HEAD
+                      printf 'Started: '; date -u
+                      npx -y skills add . --list --full-depth
+                      printf '\nFinished: '; date -u
+                      printf 'Verify evidence complete\n'
+                  catch: *command_failure
             outputs:
-              success: false
-              exit_code: -1
-              timed_out: "${{ failure.kind == 'timeout' }}"
-              failure: "${{ failure }}"
-              error_message: "${{ failure.message }}"
-      transitions:
-        - to: test_ubuntu_amd64
-    test_ubuntu_amd64:
-      id: test_ubuntu_amd64
-      op: command_execution
-      execution_needs:
-        base: 'ubuntu*amd64'
-        packages: *matrix_tools
-      inputs:
-        <<: *matrix_command
-        env:
-          <<: *matrix_env
-          C2J_REQUIRE_NATIVE_PNPM: "1"
-          TEST_PLATFORM: Linux x86_64
-          TEST_LOG: ubuntu-amd64.log
-      catch: *command_failure
-      transitions:
-        - to: test_macos_arm64
-    test_macos_arm64:
-      id: test_macos_arm64
-      op: command_execution
-      execution_needs:
-        base: 'macos*arm64'
-        packages: *matrix_tools
-      inputs:
-        <<: *matrix_command
-        env:
-          <<: *matrix_env
-          C2J_REQUIRE_NATIVE_PNPM: "0"
-          TEST_PLATFORM: Darwin arm64
-          TEST_LOG: macos-arm64.log
-      catch: *command_failure
-      transitions:
-        - to: check_environment
-    check_environment:
-      id: check_environment
-      op: command_execution
-      inputs:
-        shell: bash
-        working_directory: "${{ context.environment.op.worktree_path }}"
-        timeout: 2m
-        continue_on_error: true
-        capture_diagnostics: always
-        env:
-          GOPRIVATE: github.com/colony-2/*
-          GOTOOLCHAIN: local
-          GOFLAGS: -mod=readonly
-          OUTBOX: "${{ context.environment.op.outbox }}"
-          API_VERSION: "${{ inputs.api_version }}"
-          CANDIDATE: "${{ inputs.candidate }}"
-          BASE: "${{ inputs.base }}"
-        run: |
-          set -eu
-          exec > "$OUTBOX/environment.log" 2>&1
-          printf 'Candidate: %s\nBase: %s\n' "$CANDIDATE" "$BASE"
-          printf 'Local platform: '; uname -s -m || true
-          printf 'Observed HEAD: '; git rev-parse HEAD || true
-          bad=0
-          if [ "$(uname -s -m)" != 'Linux aarch64' ]; then
-            printf 'Native pnpm acceptance requires Linux aarch64.\n'; bad=1
-          fi
-          # Preserve the completed provenance gate for the selected architecture.
-          if [ ! -r /proc/self/maps ]; then
-            printf 'Missing process maps for native acceptance provenance.\n'; bad=1
-          elif grep -E '/run/rosetta/rosetta|/qemu-x86_64|/qemu-aarch64' /proc/self/maps; then
-            printf 'Native pnpm acceptance failed: emulated executor; native execution is required.\n'; bad=1
-          fi
-          if [ "$API_VERSION" != c2.build-hook/v1 ]; then
-            printf 'Unsupported API version: %s\n' "$API_VERSION"; bad=1
-          fi
-          for tool in bash git make go node npm npx pnpm; do
-            if ! command -v "$tool"; then printf 'Missing mandatory tool: %s\n' "$tool"; bad=1; fi
-          done
-          if command -v go >/dev/null; then
-            go version || bad=1
-            if [ "$(go env GOVERSION)" != go1.26.1 ]; then printf 'Requires Go 1.26.1\n'; bad=1; fi
-          fi
-          if command -v node >/dev/null; then
-            node --version || bad=1
-            case "$(node --version)" in v24.*) ;; *) printf 'Requires Node major 24\n'; bad=1 ;; esac
-          fi
-          if command -v npm >/dev/null; then npm --version || bad=1; fi
-          if command -v npx >/dev/null; then npx --version || bad=1; fi
-          if command -v pnpm >/dev/null; then pnpm --version || bad=1; fi
-          bash --version | head -n 1 || true
-          git --version || true
-          make --version | head -n 1 || true
-          if command -v docker >/dev/null; then
-            docker version || printf 'Optional Docker daemon unavailable; tests may skip Docker coverage.\n'
-          else
-            printf 'Optional Docker absent; tests may skip Docker coverage.\n'
-          fi
-          printf 'Environment gate exit: %s\n' "$bad"
-          exit "$bad"
-      catch:
-        - when: "failure.kind != 'cancellation'"
-          continue:
-            outputs:
-              success: false
-              exit_code: -1
-              timed_out: "${{ failure.kind == 'timeout' }}"
-              failure: "${{ failure }}"
-              error_message: "${{ failure.message }}"
-      transitions:
-        - to: check_modules
-          when: "jq(states.check_environment.outputs, '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true"
-        - to: summarize
-    check_modules:
-      id: check_modules
-      op: command_execution
-      inputs:
-        shell: bash
-        working_directory: "${{ context.environment.op.worktree_path }}"
-        timeout: 5m
-        continue_on_error: true
-        capture_diagnostics: always
-        env:
-          GOPRIVATE: github.com/colony-2/*
-          GOTOOLCHAIN: local
-          GOFLAGS: -mod=readonly
-          OUTBOX: "${{ context.environment.op.outbox }}"
-          VERIFY_CLEANUP: *verify_cleanup
-        run: |
-          set -eu
-          scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
-          trap "$VERIFY_CLEANUP" EXIT
-          export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
-          export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
-          mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
-          exec > "$OUTBOX/modules.log" 2>&1
-          make check-mod
-          # The published server fixture has its own dependency, not a root pin upgrade.
-          go -C cmd/c2j/testdata/input-history-server mod tidy -diff
-      catch:
-        - when: "failure.kind != 'cancellation'"
-          continue:
-            outputs:
-              success: false
-              exit_code: -1
-              timed_out: "${{ failure.kind == 'timeout' }}"
-              failure: "${{ failure }}"
-              error_message: "${{ failure.message }}"
-      transitions:
-        - to: test_integration
-    test_integration:
-      id: test_integration
-      op: command_execution
-      inputs:
-        shell: bash
-        working_directory: "${{ context.environment.op.worktree_path }}"
-        # Cold builds and serial acceptance gates have independent package deadlines.
-        timeout: 120m
-        continue_on_error: true
-        capture_diagnostics: always
-        env:
-          GOPRIVATE: github.com/colony-2/*
-          GOTOOLCHAIN: local
-          GOFLAGS: -mod=readonly
-          # Real private dependency builds and arm64 readiness and offline correctness.
-          C2J_TEST_REAL_PNPM: "1"
-          C2J_REQUIRE_NATIVE_PNPM: "1"
-          C2J_TIMED_EAGAIN_CANDIDATE: "${{ inputs.candidate }}"
-          OUTBOX: "${{ context.environment.op.outbox }}"
-          VERIFY_CLEANUP: *verify_cleanup
-        run: |
-          set -eu
-          scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
-          trap "$VERIFY_CLEANUP" EXIT
-          export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
-          export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
-          mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
-          exec > "$OUTBOX/tests.log" 2>&1
-          # Tests create their own embedded jobs; never inherit this live job's identity.
-          # Preserve the scoped Git credential socket and tool/cache environment.
-          for variable in ${!C2J_CURRENT_@} ${!C2J_CHILD_JOB_@} ${!C2J_WORKSPACE_@}; do
-            unset "$variable"
-          done
-          unset C2J_JOBDB C2J_TENANT_ID C2J_OBJECT_OUTBOX C2J_TEST_SUBMIT_BINARY C2J_REQUIRE_EXECUTION_BASE_CATALOG
-          export GOWORK=off
-          # Real object maintenance must not break native local workspaces.
-          # Require every control to run; missing compiler/interposition is not a pass.
-          clone_status=0
-          go test -mod=readonly -race -count=1 -json -timeout=5m ./pkg/git/gitshallow -run '^TestCloneDuringRepack$' > "$scratch/clone-repack.json" || clone_status=$?
-          cat "$scratch/clone-repack.json"
-          test "$clone_status" -eq 0
-          node - "$scratch/clone-repack.json" <<'JS'
-          const fs = require('node:fs');
-          const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-          const pkg = 'github.com/colony-2/c2j/pkg/git/gitshallow';
-          for (const name of ['filesystem-control', 'transport-control', 'helper', 'deleted-filesystem-source', 'deleted-transport-source', 'cancelled-helper', 'managed-repack', 'deleted-managed-source', 'cancelled-managed']) {
-            const test = 'TestCloneDuringRepack/' + name;
-            const actions = events.filter(event => event.Package === pkg && event.Test === test &&
-              ['run', 'pass', 'skip', 'fail'].includes(event.Action)).map(event => event.Action);
-            if (actions.length !== 2 || actions[0] !== 'run' || actions[1] !== 'pass') {
-              throw new Error('Clone maintenance acceptance missing, skipped or failed: ' + test);
-            }
-          }
-          JS
-          # Native retained history must pass through the built CLI and live helper.
-          go build -mod=readonly -o "$scratch/c2j-input-history" ./cmd/c2j
-          export C2J_TEST_INPUT_HISTORY_BINARY="$scratch/c2j-input-history"
-          input_history_status=0
-          go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/jobinputs ./pkg/input ./pkg/input/historybridge ./pkg/executionruntime ./pkg/childbroker ./cmd/c2j/internal/cmd ./cmd/c2j/internal/runjob ./pkg/recipetest ./cmd/c2j -run '^(TestHistory|TestInputHistory)' > "$scratch/input-history.json" || input_history_status=$?
-          cat "$scratch/input-history.json"
-          node - "$scratch/input-history.json" <<'JS'
-          const fs = require('node:fs');
-          const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-          const required = {
-            'pkg/jobinputs': ['TestInputHistoryProtocol', 'TestInputHistoryVerifiedBytes', 'TestInputHistoryBlockedCancellation'],
-            'pkg/input': ['TestHistorySQLiteRetainedWaitSnapshotsAndProducerBytes'],
-            'pkg/input/historybridge': ['TestInputHistoryAdapterSnapshotsAndAuthority', 'TestInputHistoryPrivateRestoreFailures', 'TestInputHistoryConcurrentReaderIsolation'],
-            'pkg/executionruntime': ['TestInputHistoryLeaseLifetime', 'TestInputHistoryRenewalPreservesAuthority', 'TestInputHistoryActiveTaskCancellation', 'TestInputHistoryCachedOperationsLifetime'],
-            'pkg/childbroker': ['TestInputHistoryHelperAuthenticationAndClaims', 'TestInputHistoryHelperFinalAuthority', 'TestInputHistoryHelperTransport', 'TestInputHistoryHelperExpiredLifetimeBeforeDispatch', 'TestInputHistoryHelperExpiredLifetimeBeforeDispatch/request-canceled/list', 'TestInputHistoryHelperExpiredLifetimeBeforeDispatch/request-canceled/show', 'TestInputHistoryHelperExpiredLifetimeBeforeDispatch/request-canceled/artifact'],
-            'cmd/c2j/internal/cmd': ['TestInputHistoryAtomicFiles', 'TestInputHistoryCLIValidation'],
-            'cmd/c2j/internal/runjob': ['TestInputHistoryRunnerComposition'],
-            'pkg/recipetest': ['TestInputHistoryRecipeTestComposition'],
-            'cmd/c2j': ['TestInputHistoryCLIProcessRetainedRecords', 'TestInputHistoryCLIProcessTransport', 'TestInputHistoryCLIProcessAuthorityBeforeCompletion', 'TestInputHistoryCLIProcessRemoteOrigin', 'TestInputHistoryCLIProcessRetainedRecords/published-http', 'TestInputHistoryCLIProcessRemoteOrigin/denied', 'TestInputHistoryCLIProcessRemoteOrigin/wrapped-denied', 'TestInputHistoryCLIProcessRemoteOrigin/producer-denied', 'TestInputHistoryCLIProcessRemoteOrigin/producer-open-denied', 'TestInputHistoryCLIProcessRemoteOrigin/short', 'TestInputHistoryCLIProcessRemoteOrigin/legacy-server-denial']
-          };
-          for (const [suffix, names] of Object.entries(required)) {
-            const pkg = 'github.com/colony-2/c2j/' + suffix;
-            for (const name of names) {
-              const rows = events.filter(e => e.Package === pkg && (e.Test === name || (e.Test || '').startsWith(name + '/')));
-              if (!rows.some(e => e.Test === name && e.Action === 'pass') || rows.some(e => e.Action === 'skip' || e.Action === 'fail')) {
-                throw new Error('Retained input history acceptance missing, skipped or failed: ' + pkg + '/' + name);
-              }
-            }
-          }
-          if (events.some(e => /^(TestHistory|TestInputHistory)/.test(e.Test || '') && (e.Action === 'skip' || e.Action === 'fail'))) {
-            throw new Error('Retained input history required coverage failed or skipped');
-          }
-          JS
-          test "$input_history_status" -eq 0
-          go test -race -mod=readonly -count=1 -timeout=10m ./pkg/jobinputs ./pkg/input/historybridge ./pkg/executionruntime ./pkg/childbroker -run '^TestInputHistory'
-          unset C2J_TEST_INPUT_HISTORY_BINARY
-          # Exact hidden-source restarts must pass through the lease-bound helper.
-          go test -mod=readonly -count=1 -v -timeout=5m ./pkg/executionruntime -run '^TestLeaseBoundRestartHelperSubmission$'
-          # Saved-diff transport must preserve existing artifact-read diagnostics.
-          go test -mod=readonly -count=1 -v -timeout=5m ./pkg/executionruntime -run '^TestTaskInspectionUsesBackendReadPermissions$'
-          # Keep helper and inspection first; probe task/lease transitions and prompt cancellation.
-          go test -mod=readonly -race -count=1 -v -timeout=10m ./cmd/c2j/internal/cmd ./cmd/c2j/internal/runjob ./pkg/task ./pkg/executionruntime ./pkg/worker/ops ./pkg/ops/extensions -run '^TestHealth|^TestPrompt'
-          go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipe ./pkg/task ./pkg/jobdbschema ./pkg/starter ./pkg/worker/compiler -run '^TestRecipeStatus'
-          # Workspace preparation must retain spawn causes and failed Git diagnostics.
-          go test -mod=readonly -count=1 -v -timeout=5m ./pkg/git/common -run '^TestResourceRetryValidation'
-          # Race-check durable backoff, process-tree cleanup and real Git child-fork failure.
-          go test -mod=readonly -race -count=1 -v -timeout=5m ./internal/resourceretry ./pkg/ops/process ./pkg/ops/extensions ./pkg/worker/ops ./pkg/worker/compiler ./pkg/executionruntime ./pkg/metricsruntime -run '^TestResourceRetry'
-          # Require healthy Nix resume, configured-store setup, and checked prefetch cleanup.
-          C2J_REQUIRE_TOOL_DISK_NIX=1 go test -mod=readonly -race -count=1 -v -timeout=5m ./pkg/toolenv ./pkg/ops/process ./pkg/executionruntime ./cmd/c2j/internal/runjob -run '^TestToolDisk'
-          go test -mod=readonly -count=2 -v -tags=integration -timeout=5m ./internal/extensioneagain ./pkg/ops/extensions ./pkg/worker/compiler ./pkg/worker/ops ./pkg/executionruntime -run '^TestExtensionEAGAIN(Decode|Exit77RequiresCapability|WakeMustMatch|SQLite|RecoverySQLite|TimedDecode|TimedPacing|TimedAdmissionIgnoresOtherTaskTypes|TimedLocalSelector)$'
-          # Repeat cancellation, timeout and scheduler readiness regressions before the full suite.
-          go test -mod=readonly -count=3 -v -tags=integration -timeout=5m ./pkg/childbroker ./pkg/worker/compiler ./pkg/executionruntime -run '^Test(JobInspectionExpiredLifetimeBeforeDispatch|MetricsHelperAuthenticationExactnessAndIncompleteHistory|ExtensionWaitManifestTimeout|InputHistoryHelperExpiredLifetimeBeforeDispatch|ExtensionWaitReadinessClockRecheck)$'
-          # Check raw CEL rejection and sequence behavior in both recipe-test runners before writes/effects.
-          go test -mod=readonly -count=1 -v -timeout=5m ./pkg/jobsemantics ./pkg/recipe ./pkg/template ./pkg/starter ./pkg/worker/compiler ./pkg/recipetest -run '^TestExactJobQuotedMarker|^TestSequenceNodeWhen'
-          # Gate exact-job admission, include/restart interpretation and original receipts.
-          # Replay committed legacy receipts through the pinned two-module backend fixture; never strip mode.
-          # Include typed raw-CEL preflight, precision-preserving reservations and frozen repository assertions.
-          go test -mod=readonly -count=1 -v -timeout=5m ./pkg/jobref ./pkg/jobsemantics ./pkg/recipe ./pkg/jobcontext ./pkg/template ./pkg/ops/recipe ./pkg/starter ./pkg/recipejob ./pkg/jobdbschema ./pkg/jobrecovery ./cmd/c2j/internal/swfruntime ./pkg/story/... ./pkg/childbroker ./pkg/worker/compiler ./pkg/worker/ops ./cmd/c2j/internal/cmd -run '^TestExactJob|^TestHistoricalGoalIdentityExecutionRestartAndReplay$|^TestSubmitterPreservesPersistedSchemaSelector$|^TestChildSubmissionIdentity'
-          # Reconcile current goal-free output with legacy receipts without losing ownership checks.
-          go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipetest -run '^TestScenarioSubmissionRefContract$|^TestScenarioBindingRejectsUnprovedIdentity$'
-          # Exercise exact-job fixture waits, independent submission restarts and protected context.
-          go test -mod=readonly -count=1 -v -tags=integration -timeout=5m ./cmd/c2j/internal/testjob ./pkg/recipetest ./pkg/story ./pkg/worker/commandop -run '^TestNativeRuntimeSubmitsAndAwaitsChild$|^TestOrderingUnreachableGateWithoutBarrier$|^TestSubmission(RestartRerunsSetup|OnlyRestartExecution)$|^TestCommandExecutionActivity_Execute_InjectsProtectedCurrentJobEnv$'
-          # Extension waits must discard before publication and survive durable scheduling.
-          # Include the harness's gate fixture so evidence-contract drift fails here.
-          # Record actual subtests; a successful command with no collected cases is insufficient.
-          wait_status=0
-          go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/extensionwait ./pkg/ops/extensions ./pkg/worker/ops ./pkg/metricsruntime ./pkg/secrets ./pkg/executionruntime ./pkg/worker/compiler ./pkg/childbroker ./pkg/recipetest -run '^TestExtensionWait' > "$scratch/extension-waits.jsonl" 2> "$scratch/extension-waits.stderr" || wait_status=$?
-          cat "$scratch/extension-waits.jsonl"
-          cat "$scratch/extension-waits.stderr"
-          test "$wait_status" -eq 0
-          node - "$scratch/extension-waits.jsonl" <<'JS'
-          const fs = require('node:fs');
-          const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-          for (const name of ['extensionwait', 'ops/extensions', 'worker/ops', 'metricsruntime', 'secrets', 'executionruntime', 'worker/compiler', 'childbroker', 'recipetest']) {
-            const pkg = 'github.com/colony-2/c2j/pkg/' + name;
-            const tests = events.filter(e => e.Package === pkg && /^TestExtensionWait/.test(e.Test || ''));
-            const runs = tests.filter(e => e.Action === 'run');
-            if (!runs.length || runs.some(e => !tests.some(done => done.Test === e.Test && done.Action === 'pass')) || tests.some(e => e.Action === 'skip' || e.Action === 'fail')) {
-              throw new Error('Extension wait acceptance missing, skipped or failed: ' + pkg);
-            }
-          }
-          // Require the repeated supplied-lease path and early-timer readiness probe.
-          for (const test of ['TestExtensionWaitCompilerBeyond64', 'TestExtensionWaitCompilerReadiness']) {
-            const rows = events.filter(e => e.Package === 'github.com/colony-2/c2j/pkg/worker/compiler' && e.Test === test);
-            if (!rows.some(e => e.Action === 'run') || !rows.some(e => e.Action === 'pass')) {
-              throw new Error('Compiler scheduler readiness acceptance missing: ' + test);
-            }
-          }
-          // Admission rejects different exact targets and retired goal syntax before activation.
-          for (const backend of ['toy', 'sqlite', 'remote']) {
-            for (const target of ['job_target', 'goal_target']) {
-              const test = 'TestExtensionWaitBindingAdmission/' + backend + '/' + target;
-              const eventsForTest = events.filter(e => e.Package === 'github.com/colony-2/c2j/pkg/executionruntime' && e.Test === test);
-              if (!eventsForTest.some(e => e.Action === 'run') || !eventsForTest.some(e => e.Action === 'pass')) {
-                throw new Error('Extension wait binding acceptance missing: ' + test);
-              }
-            }
-          }
-          JS
-          # End extension-wait acceptance gate.
-          # A package pass alone is not proof of the combined timed retry contract.
-          if [[ ! "$C2J_TIMED_EAGAIN_CANDIDATE" =~ ^[a-f0-9]{40}$ ]] || [ "$(git rev-parse HEAD)" != "$C2J_TIMED_EAGAIN_CANDIDATE" ]; then
-            printf '%s\n' 'Timed EAGAIN acceptance requires a full c2j candidate SHA matching the verify checkout.' >&2
-            exit 1
-          fi
-          C2J_TIMED_EAGAIN_JOBDB=$(go list -mod=readonly -m github.com/colony-2/jobdb)
-          if [ "$C2J_TIMED_EAGAIN_JOBDB" != 'github.com/colony-2/jobdb v0.0.99-0.20261128034740-f1491c13eb50' ]; then
-            printf 'Timed EAGAIN acceptance requires the agreed JobDB revision f1491c13eb5092d2985882a0ee052829d030479d; the checkout resolves %s. The SQLite suite was not run.\n' \
-              "$C2J_TIMED_EAGAIN_JOBDB" >&2
-            exit 1
-          fi
-          export C2J_TIMED_EAGAIN_JOBDB
-          timed_retry_status=0
-          go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/executionruntime -run '^TestExtensionEAGAINTimedContinuationSQLite$' > "$scratch/timed-eagain.jsonl" 2> "$scratch/timed-eagain.stderr" || timed_retry_status=$?
-          cat "$scratch/timed-eagain.jsonl" "$scratch/timed-eagain.stderr"
-          test "$timed_retry_status" -eq 0
-          node - "$scratch/timed-eagain.jsonl" <<'JS'
-          const fs = require('node:fs');
-          const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-          const pkg = 'github.com/colony-2/c2j/pkg/executionruntime';
-          const suite = 'TestExtensionEAGAINTimedContinuationSQLite';
-          if (events.some(event => !event || typeof event !== 'object' || Array.isArray(event) ||
-              typeof event.Action !== 'string' || (typeof event.Package !== 'string' && typeof event.ImportPath !== 'string'))) {
-            throw new Error('Timed EAGAIN acceptance has a malformed event');
-          }
-          const required = [
-            'pacing_below_300s', 'pacing_at_300s', 'pacing_above_300s', 'capped_jitter',
-            'provider_floor_in_band', 'provider_floor_overtakes_band', 'provider_floor_below_cap',
-            'provider_floor_at_cap', 'provider_floor_above_cap', 'provider_floor_reaches_cutoff',
-            'cancel_parked', 'cancel_queued', 'expire_parked', 'expire_queued', 'expire_at_launch',
-            'shorter_enclosing_deadline', 'healthy_admitted_past_cutoff', 'lease_release_and_blocked_dependents',
-            'persist_replacement', 'abandon_replacement', 'interrupted_timer_commit', 'lost_handoff_ack',
-            'unsupported_initial_route', 'unsupported_resume_route',
-          ];
-          const cases = events.filter(e => e.Package === pkg && (e.Test === suite || e.Test?.startsWith(suite + '/')));
-          if (cases.some(e => e.Action === 'fail' || e.Action === 'skip')) {
-            throw new Error('Timed EAGAIN acceptance has a failed or skipped case');
-          }
-          for (const test of [suite, ...required.map(name => suite + '/' + name)]) {
-            const actions = cases.filter(e => e.Test === test && ['run', 'pass'].includes(e.Action)).map(e => e.Action);
-            if (actions.join(',') !== 'run,pass') throw new Error('Timed EAGAIN acceptance missing a run or pass: ' + test);
-          }
-          const pkgActions = events.filter(e => e.Package === pkg && !e.Test && ['start', 'pass', 'fail', 'skip'].includes(e.Action)).map(e => e.Action);
-          if (pkgActions.join(',') !== 'start,pass') throw new Error('Timed EAGAIN acceptance needs package success');
-          const candidate = process.env.C2J_TIMED_EAGAIN_CANDIDATE;
-          const jobdb = 'f1491c13eb5092d2985882a0ee052829d030479d';
-          if (!/^[a-f0-9]{40}$/.test(candidate) ||
-              process.env.C2J_TIMED_EAGAIN_JOBDB !== 'github.com/colony-2/jobdb v0.0.99-0.20261128034740-f1491c13eb50') {
-            throw new Error('Timed EAGAIN acceptance needs the exact c2j candidate and approved JobDB');
-          }
-          const provenance = cases.filter(e => e.Test === suite && e.Action === 'output' && e.Output?.includes('timed-eagain provenance '));
-          if (provenance.length !== 1 || !provenance[0].Output.trim().endsWith(
-              'timed-eagain provenance build=' + candidate + ' dirty=false jobdb=' + jobdb + ' backend=sqlite')) {
-            throw new Error('Timed EAGAIN acceptance did not record a clean matching build and SQLite pin');
-          }
-          if (!cases.some(e => e.Action === 'output' && e.Output?.trim().endsWith('timed-eagain roles orchestrator=recipe task_worker=extension_execution:extension_execution'))) {
-            throw new Error('Timed EAGAIN acceptance did not execute both worker roles');
-          }
-          JS
-          unset C2J_TIMED_EAGAIN_JOBDB
-          # Verify bounded Git descendant cleanup and diagnostic identity before broad checks.
-          go test -mod=readonly -race -count=1 -v -tags=integration -timeout=5m ./pkg/jobinspect -run '^TestChanges(J30J32GitDiagnosticIdentity|J32L07GitProcessGroupCleanup|J30L07RepositoryTransferCleanup|ProcessExitObservation)$'
-          # Expired inspection scopes must not enter storage while shutdown is pending.
-          go test -mod=readonly -count=10 -v -timeout=2m ./pkg/childbroker -run '^(TestJobInspectionCancelledAdmission|TestMetricsHelperAuthenticationExactnessAndIncompleteHistory|TestJobInspectionAuthentication)$'
-          # Process-group signals precede descendant exit; verify bounded cleanup observation.
-          go test -mod=readonly -count=3 -v -timeout=3m ./pkg/jobinspect -run '^TestChanges(J30L07RepositoryTransferCleanup|J32L07GitProcessGroupCleanup|J30J32GitDiagnosticIdentity|J32L08CancelArrivingArtifact)$'
-          # Real late-output functions must start before deadline/cancellation cleanup is exercised.
-          go test -mod=readonly -count=3 -v -timeout=5m ./pkg/worker/compiler -run '^TestLateIncludeOutputProcessLifetime$'
-          # Check native recovery and shell expectations against the same hook.
-          go test -mod=readonly -count=1 -v -timeout=2m ./pkg/worker/compiler -run '^TestVerifyHook'
-          # Validate this hook's native scenario contract before expensive suites.
-          go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipetest -run '^TestPnpmVerifyHook$'
-          # Require named catalog checks, actual CLI process exits and no skipped acceptance.
-          export C2J_TEST_EXECUTION_BASES_BINARY="$scratch/c2j-input-history"
-          catalog_status=0
-          go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/execution ./pkg/executioncatalog ./pkg/executionruntime ./pkg/gitprofile ./pkg/starter ./pkg/recipejob ./pkg/childbroker ./pkg/jobdbschema ./pkg/worker/compiler ./cmd/c2j/internal/cmd ./cmd/c2j/internal/runjob ./cmd/c2j/internal/submitjob ./cmd/c2j -run '^TestExecutionBaseCatalog' > "$scratch/execution-bases.json" || catalog_status=$?
-          cat "$scratch/execution-bases.json"
-          if [ "$catalog_status" -ne 0 ]; then exit "$catalog_status"; fi
-          node - "$scratch/execution-bases.json" <<'JS'
-          const fs = require('node:fs');
-          const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-          const required = {
-            "pkg/execution": ["TestExecutionBaseCatalogSchema", "TestExecutionBaseCatalogMatching"],
-            "pkg/executioncatalog": ["TestExecutionBaseCatalogFreshPolicy", "TestExecutionBaseCatalogCompletePolicy"],
-            "pkg/executionruntime": ["TestExecutionBaseCatalogCompleteRuntime", "TestExecutionBaseCatalogCompleteCallbacks", "TestExecutionBaseCatalogRestoredDefaultsBeforeInstaller", "TestExecutionBaseCatalogFinalPublicationWithdrawalRestoresCandidate", "TestExecutionBaseCatalogFencesReadAgainstLeaseLoss"],
-            "pkg/gitprofile": ["TestExecutionBaseCatalogScopedDiscoveryAndHiding", "TestExecutionBaseCatalogScopeFencesInflightDiscovery", "TestExecutionBaseCatalogForkFencesInflightDiscovery"],
-            "pkg/starter": ["TestExecutionBaseCatalogPublicationAndPurePreparation", "TestExecutionBaseCatalogRestartInitialDemand", "TestExecutionBaseCatalogRestartCompleteRequirements", "TestExecutionBaseCatalogDisabledOCI"],
-            "pkg/recipejob": ["TestExecutionBaseCatalogLibraryRequiredAndZeroPolicy", "TestExecutionBaseCatalogLibraryCompleteRequirements"],
-            "pkg/childbroker": ["TestExecutionBaseCatalogOrdinaryAndSelectedBroker"],
-            "pkg/jobdbschema": ["TestExecutionBaseCatalogSchemaRegistrationRechecksPublication", "TestExecutionBaseCatalogEnginePassThrough"],
-            "pkg/worker/compiler": ["TestExecutionBaseCatalogSerializedFailure", "TestExecutionBaseCatalogExtensionNegotiationRefusal"],
-            "cmd/c2j/internal/cmd": ["TestExecutionBaseCatalogFocusedEdits", "TestExecutionBaseCatalogConditionalPublication", "TestExecutionBaseCatalogObservedSnapshotConflict", "TestExecutionBaseCatalogMutationSnapshotConflict", "TestExecutionBaseCatalogScopedCLIFormats"],
-            "cmd/c2j/internal/runjob": ["TestExecutionBaseCatalogRequiredDriverAcquiredAndSupplied"],
-            "cmd/c2j/internal/submitjob": ["TestExecutionBaseCatalogStandaloneSubmission"],
-            "cmd/c2j": ["TestExecutionBaseCatalogCLIProcess", "TestExecutionBaseCatalogCLIProcess/E01_E02_focused_session", "TestExecutionBaseCatalogCLIProcess/E01_C13_helper_and_denials", "TestExecutionBaseCatalogCLIProcess/E01_unavailable_authority"]
-          };
-          for (const [suffix, names] of Object.entries(required)) {
-            const pkg = 'github.com/colony-2/c2j/' + suffix;
-            for (const name of names) {
-              const rows = events.filter(e => e.Package === pkg && (e.Test === name || (e.Test || '').startsWith(name + '/')));
-              if (!rows.some(e => e.Test === name && e.Action === 'run') || !rows.some(e => e.Test === name && e.Action === 'pass') || rows.some(e => e.Action === 'skip' || e.Action === 'fail')) {
-                throw new Error('Execution base acceptance missing, skipped or failed: ' + pkg + '/' + name);
-              }
-            }
-          }
-          if (events.some(e => /^TestExecutionBaseCatalog/.test(e.Test || '') && (e.Action === 'skip' || e.Action === 'fail'))) {
-            throw new Error('Execution base acceptance failed or skipped');
-          }
-          JS
-          unset C2J_TEST_EXECUTION_BASES_BINARY
-          # Submission text must be recorded while only declared fields reach recipes.
-          # Upgrade disposable legacy submission copies before replay/restart.
-          go test -mod=readonly -count=3 -v -timeout=2m ./pkg/worker/compiler -run '^TestRecipeSubmissionInputsHistoricalReplayAndRestart$'
-          go test -mod=readonly -count=1 -v -timeout=10m ./pkg/recipe ./pkg/worker/compiler ./pkg/recipejob ./pkg/recipetest ./pkg/childbroker ./pkg/starter ./cmd/c2j/internal/submitjob -run '^TestRecipeSubmissionInputs|^TestSelectedBrokerRealDispatchAndReplay$|^TestExplicitTitle(Selection|TransportAndDescriptor)$|^TestSubmissionPrompt|^Test(Title|LoadInputs)'
-          # Fail early on compact failure formatting, persisted messages and real CLI output.
-          # Keep named command outcomes visible across repeated success/continue cases.
-          go test -mod=readonly -count=25 -v -timeout=60s ./pkg/worker/commandop -run '^TestCommandDiagnosticsDoNotChangeSuccessOrContinue$'
-          go test -count=1 -v -timeout=10m ./pkg/ops/executiondiag ./pkg/ops/process ./pkg/recipe ./pkg/worker/commandop ./pkg/ops/extensions ./pkg/worker/ops ./pkg/worker/compiler ./cmd/c2j -run 'Test(Compact|ExecutionFailurePresentation|Capture|ExecuteProcessMasksDynamicallyResolvedGitCredentials|CommandCompact|CommandFailure|CommandDiagnostic|ExtensionCompact|ExtensionAutomatic|ExtensionCancellation|ExtensionCollectionFailure|ExtensionResultFailureReasons|ExecutionRequired|PreparedCompletion|CommandDiagnosticsNestedCatchResumeAndReplay|ExtensionExecutionLogCatchAndReplay|TaskWorkerCompact|WithLeaseCLIErrorOutput|VerifyHook)'
-          # Exercise stamped run modes and lease diagnostics before the broad suite.
-          go test -mod=readonly -count=1 -v -tags=integration -timeout=10m ./cmd/c2j -run '^Test(ReleaseBuildRecordsConsumerVersions|WithLeaseCLIErrorOutput)$'
-          # Preserve tool output through submit --run and both child-recipe fixture engines.
-          go test -count=1 -v -tags=integration -timeout=10m ./cmd/c2j/internal/submitjob ./pkg/input/test-fixtures -run '^Test(Run_EmbedExtensionFailureCompletesWithOriginalError|RecipeFixtures)'
-          # Gate direct-file subprocess acceptance and enclosing-schema conflicts (source/mocked Nix).
-          go test -mod=readonly -count=1 -v -timeout=10m ./pkg/artifacts ./pkg/ops/extensions ./pkg/worker/ops ./pkg/worker/compiler -run '^TestArtifactFile|^TestNixOpDescriptionDoesNotInstall$'
-          # A Docker skip is recorded as unavailable packaged coverage in summary.md.
-          go test -mod=readonly -count=1 -v -timeout=12m ./pkg/worker/compiler -run '^TestRealNixArtifactFiles$'
-          # Exercise broker-only process routing before the broader integration suite.
-          go test -mod=readonly -count=1 -v -timeout=10m ./pkg/childbroker -run '^TestBrokerOnlyCLI'
-          # Selected successors honor atomic goal admission and exact receipt replay.
-          go test -mod=readonly -count=1 -v -timeout=10m ./pkg/childbroker ./cmd/c2j/internal/submitjob ./pkg/recipejob -run '^(TestSelectedBroker|TestSelectedCLI|TestSelectedGoal)'
-          # Imported scripts must enter the initial Git tree with their execute
-          # bits intact, then run without permission repairs or new commits.
-          go test -count=1 -v -timeout=5m ./pkg/recipetest ./cmd/c2j/internal/testjob -run '^Test(FixtureSource|NativeRuntimeFixtureSourceModes)'
-          go test -mod=readonly -count=1 -v -timeout=5m ./cmd/c2j/internal/submitjob -run '^TestSubmission'
-          # Lease parentage and dependency metadata must pass real runtime, CLI and worker checks without skips.
-          go build -mod=readonly -o "$scratch/c2j-parentage" ./cmd/c2j
-          export C2J_TEST_SUBMIT_BINARY="$scratch/c2j-parentage"
-          # Export failed test events before the scratch cleanup removes them.
-          parentage_status=0
-          go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./cmd/c2j/internal/submitjob ./pkg/childbroker ./pkg/executionruntime ./pkg/worker/compiler ./cmd/c2j/internal/cmd ./pkg/jobcontext ./pkg/worker/ops -run '^(TestSubmitterDependency|TestLeaseParentage|TestSubmissionRoute|TestSubmissionWaitBrokerLeaseRoutes|TestBrokerOnlyCLI|TestSelectedCLI|TestSelectedBroker|TestWorkerBrokerSubmitsIncomingAndLiveWorkspace|TestRun_BrokerSubmissionAndConfiguredImmediateExecution|TestSubmitHelp)' > "$scratch/parentage.json" 2> "$scratch/parentage.stderr" || parentage_status=$?
-          cat "$scratch/parentage.json"
-          cat "$scratch/parentage.stderr"
-          if [ "$parentage_status" -ne 0 ]; then exit "$parentage_status"; fi
-          node - "$scratch/parentage.json" <<'JS'
-          const fs = require('node:fs');
-          const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-          const required = {
-            'cmd/c2j/internal/submitjob': ['TestLeaseParentageMissingBroker', 'TestLeaseParentageStandalone', 'TestLeaseParentageBrokerBoundaries', 'TestSubmissionWaitBrokerLeaseRoutes', 'TestRun_BrokerSubmissionAndConfiguredImmediateExecution', 'TestSubmitterDependencyOptions'],
-            'pkg/childbroker': ['TestBrokerOnlyCLI', 'TestLeaseParentageLostOrdinaryResponse', 'TestSubmitterDependencyBrokerValidation', 'TestSubmitterDependencyCLI', 'TestSubmitterDependencyRouteUsesURLPath'],
-            'pkg/executionruntime': ['TestLeaseParentageSuppliedLease'],
-            'pkg/worker/compiler': ['TestLeaseParentageWorkerCLI', 'TestWorkerBrokerSubmitsIncomingAndLiveWorkspace', 'TestSubmitterDependencyTaskContext', 'TestSubmitterDependencyWorkspace'],
-            'cmd/c2j/internal/cmd': ['TestSubmitHelpPromotesConventions'],
-            'pkg/jobcontext': ['TestSubmitterDependencyMerge'],
-            'pkg/worker/ops': ['TestSubmitterDependencyCollection']
-          };
-          for (const [suffix, names] of Object.entries(required)) {
-            const pkg = 'github.com/colony-2/c2j/' + suffix;
-            for (const name of names) {
-              const rows = events.filter(e => e.Package === pkg && (e.Test === name || (e.Test || '').startsWith(name + '/')));
-              if (!rows.some(e => e.Test === name && e.Action === 'pass') || rows.some(e => e.Action === 'skip' || e.Action === 'fail')) {
-                throw new Error('Lease parentage or dependency metadata acceptance missing, skipped or failed: ' + pkg + '/' + name);
-              }
-            }
-          }
-          JS
-          unset C2J_TEST_SUBMIT_BINARY
-          # Fail early on literal Nix JSON compatibility and native activation.
-          # Docker regressions retain their normal optional coverage; adopted
-          # Ubuntu cold/warm acceptance runs separately with no skipped probes.
-          go test -count=1 -v -timeout=10m ./internal/pathutil ./internal/portability ./pkg/shellcmd ./pkg/toolenv
-          go test -count=1 -v -timeout=10m ./pkg/worker/compiler -run '^TestRealRepositoryNativePackages$'
-          # Validate every unchanged c2ops declaration and native activation on
-          # this Linux aarch64 allocation, including manager-free warm reuse.
-          # Disposable signed-cache regressions above still require Docker;
-          # this host check cannot establish their cold-store acceptance.
-          C2J_TEST_C2OPS_LOCAL=1 go test -count=1 -v -timeout=15m ./pkg/toolenv -run '^TestRealC2opsEnvironment$'
-          # Saved comparisons must execute assertions on every public surface.
-          saved_diff_status=0
-          go test -mod=readonly -count=1 -json -tags=integration -timeout=10m ./pkg/jobinspect ./pkg/childbroker ./cmd/c2j/internal/cmd ./cmd/c2j ./pkg/worker/compiler -run '^(TestWorkspaceDiff|ExampleWorkspaceDiff)' > "$scratch/saved-diff.json" || saved_diff_status=$?
-          cat "$scratch/saved-diff.json"
-          node - "$scratch/saved-diff.json" <<'JS'
-          const fs = require('node:fs');
-          const events = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-          const packages = {
-            'pkg/jobinspect': /^TestWorkspaceDiffNative/,
-            'pkg/childbroker': /^TestWorkspaceDiffHelper/,
-            'cmd/c2j/internal/cmd': /^TestWorkspaceDiffCLI_/,
-            'cmd/c2j': /^TestWorkspaceDiffCLIProcess/,
-            'pkg/worker/compiler': /^TestWorkspaceDiffCompiler/
-          };
-          for (const [name, native] of Object.entries(packages)) {
-            const pkg = 'github.com/colony-2/c2j/' + name;
-            const tests = events.filter(e => e.Package === pkg && /^(TestWorkspaceDiff|ExampleWorkspaceDiff)/.test(e.Test || ''));
-            const runs = tests.filter(e => e.Action === 'run');
-            if (!runs.some(e => native.test(e.Test)) || runs.some(e => !tests.some(done => done.Test === e.Test && done.Action === 'pass')) || tests.some(e => e.Action === 'skip' || e.Action === 'fail')) {
-              throw new Error('Saved workspace-diff acceptance missing, skipped or failed: ' + pkg);
-            }
-          }
-          // Require named recovery and review repairs even if selectors change.
-          const regressions = {
-            'pkg/jobinspect': ['TestWorkspaceDiffPatchlessObserverEvidence', 'TestWorkspaceDiffNativePatchlessObservers', 'TestWorkspaceDiffNativePatchlessObserverRejections', 'TestWorkspaceDiffNativePatchlessObserverSources', 'TestWorkspaceDiffNativePatchlessObserverAttemptsAndCutoffs', 'TestWorkspaceDiffNativeSerialHandoff/default', 'TestWorkspaceDiffNativeSerialHandoff/main', 'TestWorkspaceDiffNativeSerialHandoffRejections'],
-            'pkg/worker/compiler': ['TestWorkspaceDiffCompilerReviewScopeWorkspace', 'TestWorkspaceDiffCompilerReviewFailedScope'],
-            'pkg/childbroker': ['TestWorkspaceDiffHelperReviewResponseContract']
-          };
-          for (const [name, required] of Object.entries(regressions)) {
-            for (const test of required) {
-              if (!events.some(e => e.Package === 'github.com/colony-2/c2j/' + name && e.Test === test && e.Action === 'pass')) {
-                throw new Error('Saved workspace-diff review regression missing: ' + test);
-              }
-            }
-          }
-          for (const backend of ['SQLite', 'HTTP']) {
-            for (const variant of ['omitted-parent', 'parent-present']) {
-              for (const selection of ['producer', 'observer-one', 'observer-two', 'latest']) {
-                const test = `TestWorkspaceDiffNativePatchlessObservers/${backend}/${variant}/${selection}`;
-                if (!events.some(e => e.Package === 'github.com/colony-2/c2j/pkg/jobinspect' && e.Test === test && e.Action === 'pass')) {
-                  throw new Error('Patchless observer recovery missing: ' + test);
-                }
-              }
-            }
-          }
-          JS
-          test "$saved_diff_status" -eq 0
-          # Check fresh embedded admission, existing store fences and project-scoped deletion.
-          go test -mod=readonly -count=1 -v -timeout=3m ./internal/localruntime ./cmd/c2j/internal/swfruntime ./cmd/c2j/internal/deletejobs
-          # Inventory actual consumer method sets, including integration fixtures.
-          go test -count=1 -v -timeout=10m ./internal/retirementcheck
-          # Fail early on registered squash recovery and fresh persisted refreshes.
-          go test -mod=readonly -count=1 -v -timeout=3m ./pkg/git/squashrebasemerge ./pkg/worker/compiler -run '^TestStandaloneSquash'
-          # Fail early on the real shallow-transport restore/persistence regression.
-          go test -count=1 -v -timeout=2m ./pkg/git/gitstate -run '^TestRestore_MatchingHEADShallowBase'
-          # Native scenario acceptance includes fresh workers and the built CLI.
-          # Includes late-bound dispatch prohibitions and native admission targets.
-          go test -race ./pkg/recipetest -run '^TestScenario' -count=1 -timeout=20m
-          go build -o "$scratch/c2j" ./cmd/c2j
-          "$scratch/c2j" test validate --file testdata/repros/fixture-source-modes/modes.test.yaml
-          "$scratch/c2j" test run --file testdata/repros/fixture-source-modes/modes.test.yaml --out-dir "$scratch/fixture-source-modes"
-          for suite in admission-ordering advancement cancellation worker-recovery standalone-squash-history; do
-            fixture="pkg/recipetest/testdata/native-scenarios/$suite.test.json"
-            case_timeout=90s
-            if [ "$suite" = standalone-squash-history ]; then
-              case_timeout=3m
-              export GIT_TEMPLATE_DIR="$PWD/pkg/recipetest/testdata/native-scenarios/standalone-squash-template"
-            fi
-            "$scratch/c2j" test validate --file "$fixture"
-            "$scratch/c2j" test run --file "$fixture" --parallelism 1 --case-timeout "$case_timeout" --out-dir "$scratch/native-$suite"
-            unset GIT_TEMPLATE_DIR
-          done
-          # Fail early if an incompatible worker can destroy resumable jobs or
-          # lose bounded diagnostics. Use the same tests for acquired/supplied leases.
-          go test -count=1 -v -timeout=2m ./cmd/c2j/internal/runjob ./pkg/worker/compiler ./pkg/objects ./pkg/worker/ops -run '^(TestReplayWrongWorker|TestExecutionDiagnostic|TestInfrastructure|TestCheckpointInfrastructure|TestInvocationInfrastructure)'
-          # Keep cancelled grouped reads and definite append rejections distinct
-          # from infrastructure failures when adopting the JobDB preservation fix.
-          go test -count=1 -v -timeout=2m ./pkg/worker/compiler -run '^TestGrouping(SuccessorWaitsAndNoWriteLease|BackendRejectionsNeverFallBack|TransportFailureDoesNotResubmit)$'
-          go test -mod=readonly -count=1 -v -timeout=2m ./pkg/recipe ./pkg/worker/compiler -run '^TestParallel'
-          go test -mod=readonly -race -count=1 -v -timeout=2m ./pkg/worker/compiler -run '^TestParallel(LaunchErrorClassification|RetriesUnavailableLaunchPreflight|InheritsTransition|InheritsScopedExecutionNeeds)$'
-          # Retained-goal adoption, explicit legacy-copy migration and optional inbox reads.
-          go test -mod=readonly -count=1 -v -tags=integration -timeout=5m ./internal/consumerfixture ./internal/localruntime ./pkg/executionruntime ./pkg/input ./pkg/joblist ./pkg/story ./pkg/story/live ./pkg/story/internal/service ./pkg/worker/compiler -run '^(TestC05RetainedServerCapabilities|TestSelectedSubmissionUsesTrustedLocalAdministrator|TestDAGPersistedSubmissionRelationships|TestHistorySQLiteCompilerLineage|TestIncludeHiddenSQLiteHTTP|TestInbox|TestStoryServicePreservesReconstructionErrorCauses|TestStoryReplay|TestRestartContinuesGoalAndReconcilesAfterWinning|TestGoalBrokerRestartReceiptReplay|TestRestartPreFix|TestResumePreFix|TestRestartContextUnfinishedHistory|TestHistoricalGoalIdentityExecutionRestartAndReplay|TestHookAbsentLegacy)'
-          # Allow ancestor replies before child creation; reserve targets across provenance gaps.
-          go test -mod=readonly -count=1 -v -timeout=2m ./pkg/recipetest -run '^(TestResponsePersistenceLegacyIsolation|TestResponsePersistenceScopeOnlyAfterLegacyWait|TestResponsePersistenceRootBeforeControlledChild|TestResponsePersistenceChildBeforeControlledGrandchild|TestResponsePersistenceLateChildLegacyIsolation|TestResponseSubmissionLegacyCannotBypassGate)$'
-          # Exercise real selected SQLite submission faults and independent outcomes.
-          go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipetest ./cmd/c2j/internal/testjob -run '^(TestResponsePersistence|TestResponseSubmission)'
-          go test -mod=readonly -race -count=1 -timeout=10m ./pkg/recipetest -run '^(TestResponsePersistence|TestResponseSubmission)'
-          "$scratch/c2j-input-history" test validate --file testdata/repros/native-response-persistence/response-persistence.test.yaml
-          "$scratch/c2j-input-history" test run --file testdata/repros/native-response-persistence/response-persistence.test.yaml --out-dir "$scratch/response-persistence"
-          if "$scratch/c2j-input-history" test run --file testdata/repros/native-response-persistence/unexpected-error.test.yaml --out-dir "$scratch/response-unexpected"; then
-            printf 'Unexpected submission error incorrectly passed.\n'; exit 1
-          fi
-          node - "$scratch/response-unexpected/summary.json" <<'JS'
-          const fs = require('node:fs');
-          const r = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).results;
-          const s = r[0]?.run?.runtime?.submissions?.[0];
-          if (r.length !== 1 || r[0].status !== 'failed' || !s?.attempted || !s.api_error || s.complete || s.durable?.status !== 'absent' || !s.fault?.removed || s.fault.hits !== 1) {
-            throw new Error('Unexpected submission error lacks failed acceptance and native evidence');
-          }
-          JS
-          # Check the linked CLI as well as its packages: submissions must expose
-          # every supported wait option in the executable being reviewed.
-          go build -buildvcs=false -o "$scratch/c2j" ./cmd/c2j
-          "$scratch/c2j" submit --help > "$scratch/submit-help.txt"
-          for flag in --wait-job --wait-job-success --wait-goal --wait-until --submitter-dependency; do
-            grep -q -- "$flag " "$scratch/submit-help.txt"
-          done
-          cat "$scratch/submit-help.txt"
-      catch:
-        - when: "failure.kind != 'cancellation'"
-          continue:
-            outputs:
-              success: false
-              exit_code: -1
-              timed_out: "${{ failure.kind == 'timeout' }}"
-              failure: "${{ failure }}"
-              error_message: "${{ failure.message }}"
-      transitions:
-        - to: check_skills
-    check_skills:
-      id: check_skills
-      op: command_execution
-      inputs:
-        shell: bash
-        working_directory: "${{ context.environment.op.worktree_path }}"
-        timeout: 5m
-        continue_on_error: true
-        capture_diagnostics: always
-        env:
-          GOPRIVATE: github.com/colony-2/*
-          GOTOOLCHAIN: local
-          GOFLAGS: -mod=readonly
-          OUTBOX: "${{ context.environment.op.outbox }}"
-          VERIFY_CLEANUP: *verify_cleanup
-        run: |
-          set -eu
-          scratch=$(mktemp -d /tmp/c2j-verify.XXXXXXXX)
-          trap "$VERIFY_CLEANUP" EXIT
-          export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-build" GOMODCACHE="$scratch/go-mod"
-          export GOPATH="$scratch/go" npm_config_cache="$scratch/npm" XDG_CACHE_HOME="$scratch/cache"
-          mkdir -p "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$npm_config_cache" "$XDG_CACHE_HOME"
-          exec > "$OUTBOX/skills.log" 2>&1
-          npx -y skills add . --list --full-depth
-      catch:
-        - when: "failure.kind != 'cancellation'"
-          continue:
-            outputs:
-              success: false
-              exit_code: -1
-              timed_out: "${{ failure.kind == 'timeout' }}"
-              failure: "${{ failure }}"
-              error_message: "${{ failure.message }}"
+              checks:
+                check_environment:
+                  outputs: "${{ (has(states.check_environment) ? states.check_environment.outputs : {}) }}"
+                  artifacts: "${{ (has(states.check_environment) ? states.check_environment.artifacts : {}) }}"
+                check_modules:
+                  outputs: "${{ (has(states.check_modules) ? states.check_modules.outputs : {}) }}"
+                  artifacts: "${{ (has(states.check_modules) ? states.check_modules.artifacts : {}) }}"
+                check_skills:
+                  outputs: "${{ (has(states.check_skills) ? states.check_skills.outputs : {}) }}"
+                  artifacts: "${{ (has(states.check_skills) ? states.check_skills.artifacts : {}) }}"
+              blocks: "${{ jq((has(states.targeted_checks) ? states.targeted_checks.outputs : {}), '.branches // {}') }}"
+              error: >-
+                ${{ jq((has(states.targeted_checks) ? states.targeted_checks.outputs : {}), '.error // ""') }}
+      outputs:
+        branches:
+          ubuntu_arm64:
+            outputs: "${{ parallel.ubuntu_arm64.outputs }}"
+            artifacts: "${{ parallel.ubuntu_arm64.artifacts }}"
+          ubuntu_amd64_compiler:
+            outputs: "${{ parallel.ubuntu_amd64_compiler.outputs }}"
+            artifacts: "${{ parallel.ubuntu_amd64_compiler.artifacts }}"
+          ubuntu_amd64_packages:
+            outputs: "${{ parallel.ubuntu_amd64_packages.outputs }}"
+            artifacts: "${{ parallel.ubuntu_amd64_packages.artifacts }}"
+          macos_arm64_heavy:
+            outputs: "${{ parallel.macos_arm64_heavy.outputs }}"
+            artifacts: "${{ parallel.macos_arm64_heavy.artifacts }}"
+          macos_arm64_complement:
+            outputs: "${{ parallel.macos_arm64_complement.outputs }}"
+            artifacts: "${{ parallel.macos_arm64_complement.artifacts }}"
+          macos_arm64_packages:
+            outputs: "${{ parallel.macos_arm64_packages.outputs }}"
+            artifacts: "${{ parallel.macos_arm64_packages.artifacts }}"
+          targeted:
+            outputs: "${{ parallel.targeted.outputs }}"
+            artifacts: "${{ parallel.targeted.artifacts }}"
+      catch: *join_failure
       transitions:
         - to: summarize
     summarize:
       id: summarize
       op: command_execution
+      execution_needs:
+        packages:
+          - nix:github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8#nodejs_24
+      vars:
+        logs: "${{ jq(states.checks.outputs.branches, vars.check_log_refs) }}"
       artifacts:
-        ./ : "${{ jq([(has(states.check_environment) ? states.check_environment.artifacts : {}), (has(states.check_modules) ? states.check_modules.artifacts : {}), (has(states.test_integration) ? states.test_integration.artifacts : {}), (has(states.check_skills) ? states.check_skills.artifacts : {}), (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}), (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}), (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {})], 'add | with_entries(select(.key == \"environment.log\" or .key == \"modules.log\" or .key == \"tests.log\" or .key == \"skills.log\" or .key == \"ubuntu-arm64.log\" or .key == \"ubuntu-amd64.log\" or .key == \"macos-arm64.log\"))') }}"
+        ./: "${{ vars.logs }}"
       inputs:
         shell: bash
         working_directory: "${{ context.environment.op.worktree_path }}"
-        timeout: 2m
+        timeout: 5m
+        continue_on_error: true
         capture_diagnostics: always
         env:
           INBOX: "${{ context.environment.op.inbox }}"
           OUTBOX: "${{ context.environment.op.outbox }}"
+          API_VERSION: "${{ inputs.api_version }}"
           CANDIDATE: "${{ inputs.candidate }}"
           BASE: "${{ inputs.base }}"
-          VERDICT: >-
-            ${{ (inputs.api_version == 'c2.build-hook/v1' && jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'environment.log' in (has(states.check_environment) ? states.check_environment.artifacts : {}) && jq((has(states.check_modules) ? states.check_modules.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'modules.log' in (has(states.check_modules) ? states.check_modules.artifacts : {}) && jq((has(states.test_integration) ? states.test_integration.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'tests.log' in (has(states.test_integration) ? states.test_integration.artifacts : {}) && jq((has(states.check_skills) ? states.check_skills.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'skills.log' in (has(states.check_skills) ? states.check_skills.artifacts : {}) && jq((has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'ubuntu-arm64.log' in (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}) && jq((has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'ubuntu-amd64.log' in (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}) && jq((has(states.test_macos_arm64) ? states.test_macos_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'macos-arm64.log' in (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {})) ? 'passed' : 'failed' }}
-          RESULT_0: "${{ jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('environment.log' in (has(states.check_environment) ? states.check_environment.artifacts : {}) ? 'passed' : 'failed (missing environment.log)') : 'failed' }}"
-          DETAIL_0: "${{ json_stringify(jq((has(states.check_environment) ? states.check_environment.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
-          RESULT_1: "${{ !has(states.check_modules) ? 'not run (environment gate failed)' : (jq((has(states.check_modules) ? states.check_modules.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('modules.log' in (has(states.check_modules) ? states.check_modules.artifacts : {}) ? 'passed' : 'failed (missing modules.log)') : 'failed') }}"
-          DETAIL_1: "${{ json_stringify(jq((has(states.check_modules) ? states.check_modules.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
-          RESULT_2: "${{ !has(states.test_integration) ? 'not run (environment gate failed)' : (jq((has(states.test_integration) ? states.test_integration.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('tests.log' in (has(states.test_integration) ? states.test_integration.artifacts : {}) ? 'passed' : 'failed (missing tests.log)') : 'failed') }}"
-          DETAIL_2: "${{ json_stringify(jq((has(states.test_integration) ? states.test_integration.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
-          RESULT_3: "${{ !has(states.check_skills) ? 'not run (environment gate failed)' : (jq((has(states.check_skills) ? states.check_skills.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('skills.log' in (has(states.check_skills) ? states.check_skills.artifacts : {}) ? 'passed' : 'failed (missing skills.log)') : 'failed') }}"
-          DETAIL_3: "${{ json_stringify(jq((has(states.check_skills) ? states.check_skills.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
-          RESULT_4: "${{ jq((has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('ubuntu-arm64.log' in (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}) ? 'passed' : 'failed (missing ubuntu-arm64.log)') : 'failed' }}"
-          DETAIL_4: "${{ json_stringify(jq((has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
-          RESULT_5: "${{ jq((has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('ubuntu-amd64.log' in (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}) ? 'passed' : 'failed (missing ubuntu-amd64.log)') : 'failed' }}"
-          DETAIL_5: "${{ json_stringify(jq((has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
-          RESULT_6: "${{ jq((has(states.test_macos_arm64) ? states.test_macos_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true ? ('macos-arm64.log' in (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {}) ? 'passed' : 'failed (missing macos-arm64.log)') : 'failed' }}"
-          DETAIL_6: "${{ json_stringify(jq((has(states.test_macos_arm64) ? states.test_macos_arm64.outputs : {}), '{success, exit_code, timed_out, error_message, diagnostic_errors}')) }}"
-        run: |
-          set -eu
-          report="$OUTBOX/summary.md"
-          check() {
-            printf '\n## %s: %s\n\n' "$1" "$2"
-            printf 'Operation result:\n\n```json\n%s\n```\n' "$3"
-            if [ -f "$INBOX/$4" ]; then
-              printf '\nEvidence: %s\n' "$4"
-            else
-              printf '\nEvidence unavailable: %s (not run, launch failure, or export failure).\n' "$4"
-            fi
-          }
-          {
-            printf '# Local candidate verification: %s\n\n' "$VERDICT"
-            printf 'Candidate: %s\n\nBase commit: %s\n' "$CANDIDATE" "$BASE"
-            check check_environment "$RESULT_0" "$DETAIL_0" environment.log
-            check check_modules "$RESULT_1" "$DETAIL_1" modules.log
-            check test_integration "$RESULT_2" "$DETAIL_2" tests.log
-            check check_skills "$RESULT_3" "$DETAIL_3" skills.log
-            check test_ubuntu_arm64 "$RESULT_4" "$DETAIL_4" ubuntu-arm64.log
-            check test_ubuntu_amd64 "$RESULT_5" "$DETAIL_5" ubuntu-amd64.log
-            check test_macos_arm64 "$RESULT_6" "$DETAIL_6" macos-arm64.log
-            printf '\n## Observed environment and tool versions\n\n```text\n'
-            if [ -f "$INBOX/environment.log" ]; then cat "$INBOX/environment.log"; fi
-            printf '\n```\n\n## Observed test skips\n'
-            for log in ubuntu-arm64.log ubuntu-amd64.log macos-arm64.log tests.log; do
-              printf '\n### %s\n\n' "$log"
-              if [ -f "$INBOX/$log" ]; then
-                grep -E -- '"Action":"skip".*"Test":|--- SKIP:|[Ss]kipping' "$INBOX/$log" || case $? in
-                  1) printf 'No test skip markers observed (see check status above).\n' ;;
-                  *) exit 1 ;;
-                esac
-              else
-                printf 'Test evidence unavailable; skip coverage unknown.\n'
-              fi
-            done
-          } > "$report"
-          test -s "$report"
-          printf 'Local verification %s: Ubuntu arm64=%s, Ubuntu amd64=%s, macOS arm64=%s; environment=%s, modules=%s, targeted tests=%s, skills=%s. See summary.md and per-check logs.' \
-            "$VERDICT" "$RESULT_4" "$RESULT_5" "$RESULT_6" "$RESULT_0" "$RESULT_1" "$RESULT_2" "$RESULT_3"
+          JOIN_ERROR: >-
+            ${{ jq(states.checks.outputs, '.error // ""') }}
+          CHECKS: >-
+            ${{ json_stringify(jq(states.checks.outputs.branches, 'walk(if type == "object" then del(.artifacts, .stdout, .stderr) else . end)')) }}
+        run: node .c2/recipes/hooks/build/verify-summary.cjs
+      catch: *command_failure
 outputs:
   api_version: c2.build-hook/v1
   status: >-
-    ${{ (inputs.api_version == 'c2.build-hook/v1' && jq((has(states.check_environment) ? states.check_environment.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'environment.log' in (has(states.check_environment) ? states.check_environment.artifacts : {}) && jq((has(states.check_modules) ? states.check_modules.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'modules.log' in (has(states.check_modules) ? states.check_modules.artifacts : {}) && jq((has(states.test_integration) ? states.test_integration.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'tests.log' in (has(states.test_integration) ? states.test_integration.artifacts : {}) && jq((has(states.check_skills) ? states.check_skills.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'skills.log' in (has(states.check_skills) ? states.check_skills.artifacts : {}) && jq((has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'ubuntu-arm64.log' in (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}) && jq((has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'ubuntu-amd64.log' in (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}) && jq((has(states.test_macos_arm64) ? states.test_macos_arm64.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'macos-arm64.log' in (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {}) && jq((has(states.summarize) ? states.summarize.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0)') == true && 'summary.md' in (has(states.summarize) ? states.summarize.artifacts : {}) && size((has(states.summarize) ? states.summarize.outputs : {}).stdout) > 0 && size((has(states.summarize) ? states.summarize.outputs : {}).stdout) <= 8192) ? 'passed' : 'failed' }}
-  summary: "${{ size((has(states.summarize) ? states.summarize.outputs : {}).stdout) > 0 && size((has(states.summarize) ? states.summarize.outputs : {}).stdout) <= 8192 ? (has(states.summarize) ? states.summarize.outputs : {}).stdout : 'Local verification failed: reporting output unavailable; inspect task diagnostics.' }}"
-  artifact_refs: "${{ jq([jq([(has(states.check_environment) ? states.check_environment.artifacts : {}), (has(states.check_modules) ? states.check_modules.artifacts : {}), (has(states.test_integration) ? states.test_integration.artifacts : {}), (has(states.check_skills) ? states.check_skills.artifacts : {}), (has(states.test_ubuntu_arm64) ? states.test_ubuntu_arm64.artifacts : {}), (has(states.test_ubuntu_amd64) ? states.test_ubuntu_amd64.artifacts : {}), (has(states.test_macos_arm64) ? states.test_macos_arm64.artifacts : {})], 'add | with_entries(select(.key == \"environment.log\" or .key == \"modules.log\" or .key == \"tests.log\" or .key == \"skills.log\" or .key == \"ubuntu-arm64.log\" or .key == \"ubuntu-amd64.log\" or .key == \"macos-arm64.log\"))'), jq((has(states.summarize) ? states.summarize.artifacts : {}), 'with_entries(select(.key == \"summary.md\"))')], 'add') }}"
+    ${{ (jq((has(states.summarize) ? states.summarize.outputs : {}), '.success == true and .exit_code == 0 and .timed_out == false and ((.diagnostic_errors // []) | length == 0) and ((.stdout // "") | startswith("Local verification passed:")) and ((.stdout // "") | length <= 8192)') == true && ["environment.log", "modules.log", "tests.log", "skills.log", "ubuntu-arm64.log", "ubuntu-amd64.log", "macos-arm64.log", "summary.md"].all(name, name in (has(states.summarize) ? states.summarize.artifacts : {}))) ? 'passed' : 'failed' }}
+  summary: >-
+    ${{ jq((has(states.summarize) ? states.summarize.outputs : {}), '. as $result | (.stdout // "") | if length > 0 and length <= 8192 then . else "Local verification failed: reporting output unavailable; inspect the reporting task and retained child artifacts. " + (($result.error_message // $result.stderr // "")[0:1024]) end') }}
+  artifact_refs: >-
+    ${{ jq([jq(states.checks.outputs.branches, vars.check_log_refs),
+            jq((has(states.summarize) ? states.summarize.artifacts : {}), vars.report_log_refs)],
+           'if (.[1] | has("summary.md")) then .[1] else add end') }}

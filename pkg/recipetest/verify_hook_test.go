@@ -2,9 +2,7 @@ package recipetest
 
 import (
 	"context"
-	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/colony-2/c2j/pkg/execution"
@@ -12,19 +10,9 @@ import (
 	"github.com/colony-2/c2j/pkg/recipe"
 	"github.com/colony-2/c2j/pkg/worker/commandop"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 )
 
 func TestPnpmVerifyHook(t *testing.T) {
-	withRegisteredCoreOps(t, commandop.GetOp())
-	root, err := filepath.Abs("../../testdata/recipes/verify-hook")
-	require.NoError(t, err)
-	raw, err := os.ReadFile(filepath.Join(root, "verify.test.json"))
-	require.NoError(t, err)
-	var suite struct {
-		Cases []Case `json:"cases"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &suite))
 	body, err := os.ReadFile("../../.c2/recipes/hooks/build/verify.yaml")
 	require.NoError(t, err)
 	rec, err := recipe.LoadRecipeFromString(body)
@@ -33,34 +21,42 @@ func TestPnpmVerifyHook(t *testing.T) {
 	require.Nil(t, metadata.Execution)
 	require.NotNil(t, metadata.ExecutionNeeds)
 	require.Equal(t, "ubuntu*arm64", metadata.ExecutionNeeds.Base)
-	var testPackages []string
 	machine := rec.RecipeImpl.(*recipe.RecipeState)
-	for name, base := range map[string]string{
-		"test_ubuntu_arm64": "ubuntu*arm64",
-		"test_ubuntu_amd64": "ubuntu*amd64",
-		"test_macos_arm64":  "macos*arm64",
-	} {
-		node, ok := machine.States.States[name].NodeImpl.(*recipe.NodeOp)
-		require.True(t, ok, name)
-		require.NotNil(t, node.ExecutionNeeds, name)
-		require.Equal(t, base, node.ExecutionNeeds.Base, name)
-		require.Len(t, node.ExecutionNeeds.Packages, 4, name)
-		if testPackages == nil {
-			testPackages = node.ExecutionNeeds.Packages
+	parallel := machine.States.States["checks"].NodeImpl.(*recipe.NodeParallel)
+	require.Equal(t, recipe.ParallelWaitAll, parallel.Parallel.Mode)
+	expected := map[string]string{
+		"ubuntu_arm64": "ubuntu*arm64", "ubuntu_amd64_compiler": "ubuntu*amd64", "ubuntu_amd64_packages": "ubuntu*amd64",
+		"macos_arm64_heavy": "macos*arm64", "macos_arm64_complement": "macos*arm64", "macos_arm64_packages": "macos*arm64",
+	}
+	var packages []string
+	for _, branch := range parallel.Parallel.Branches {
+		meta := branch.GetMetadata()
+		if meta.ID == "targeted" {
+			require.Equal(t, "ubuntu*arm64", meta.ExecutionNeeds.Base)
+			node := branch.NodeImpl.(*recipe.NodeState)
+			require.Len(t, node.States.States["targeted_checks"].NodeImpl.(*recipe.NodeParallel).Parallel.Branches, 2)
+			continue
 		}
-		require.Equal(t, testPackages, node.ExecutionNeeds.Packages, name)
-		node.ExecutionNeeds = nil
+		name := meta.ID
+		require.Contains(t, expected, name)
+		require.Equal(t, expected[name], meta.ExecutionNeeds.Base)
+		require.Len(t, meta.ExecutionNeeds.Packages, 4)
+		if packages == nil {
+			packages = meta.ExecutionNeeds.Packages
+		}
+		require.Equal(t, packages, meta.ExecutionNeeds.Packages)
+		node := branch.NodeImpl.(*recipe.NodeOp)
+		require.Equal(t, "60m", node.Inputs["timeout"])
+		env := node.Inputs["env"].(map[string]any)
+		require.Equal(t, "1", env["C2J_TEST_REAL_PNPM"])
+		if expected[name] == "macos*arm64" {
+			require.Equal(t, "0", env["C2J_REQUIRE_NATIVE_PNPM"])
+		} else {
+			require.Equal(t, "1", env["C2J_REQUIRE_NATIVE_PNPM"])
+		}
+		delete(expected, name)
 	}
-	fixtureRecipe, err := yaml.Marshal(rec)
-	require.NoError(t, err)
-	for _, c := range suite.Cases {
-		t.Run(c.ID, func(t *testing.T) {
-			// The suite doubles the large commands. Synthetic allocation permits
-			// reporting/control-flow checks without asserting real arm64 execution.
-			result := RunCase(context.Background(), HarnessOptions{FixtureRoot: root, WorkRoot: t.TempDir()}, "verify-hook", TargetRecipe{Mode: "inline_recipe", Format: "yaml", Content: string(fixtureRecipe)}, c, ExecutionOptions{Timeout: "20s"})
-			require.Equal(t, "passed", result.Status, result.FailureReason)
-		})
-	}
+	require.Empty(t, expected)
 }
 
 func TestRuntimeSyntheticAllocationAdmission(t *testing.T) {

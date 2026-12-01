@@ -17,75 +17,104 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Native YAML mocks cannot inject typed cancellation errors. Exercise the actual
-// hook through the compiler with the same scripted task context as catch tests.
+func loadVerifyHook(t *testing.T) *recipe.RecipeState {
+	t.Helper()
+	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
+	require.NoError(t, err)
+	loaded, err := recipe.LoadRecipeFromString(data)
+	require.NoError(t, err)
+	return loaded.RecipeImpl.(*recipe.RecipeState)
+}
+
+func verifyHookBranches(t *testing.T) (map[string]*recipe.NodeOp, *recipe.NodeState) {
+	t.Helper()
+	machine := loadVerifyHook(t)
+	checks := machine.States.States["checks"].NodeImpl.(*recipe.NodeParallel)
+	require.Zero(t, checks.Timeout)
+	require.Len(t, checks.Parallel.Branches, 7)
+	commands := make(map[string]*recipe.NodeOp)
+	var targeted *recipe.NodeState
+	for _, branch := range checks.Parallel.Branches {
+		switch node := branch.NodeImpl.(type) {
+		case *recipe.NodeOp:
+			commands[node.ID] = node
+		case *recipe.NodeState:
+			targeted = node
+		}
+	}
+	require.NotNil(t, targeted)
+	blocks := targeted.States.States["targeted_checks"].NodeImpl.(*recipe.NodeParallel)
+	require.Zero(t, blocks.Timeout)
+	require.Len(t, blocks.Parallel.Branches, 2)
+	for _, branch := range blocks.Parallel.Branches {
+		commands[branch.GetMetadata().ID] = branch.NodeImpl.(*recipe.NodeOp)
+	}
+	for _, name := range []string{"check_environment", "check_modules", "check_skills"} {
+		commands[name] = targeted.States.States[name].NodeImpl.(*recipe.NodeOp)
+	}
+	return commands, targeted
+}
+
+func verifyHookTarget(t *testing.T, name string) *recipe.NodeOp {
+	t.Helper()
+	commands, _ := verifyHookBranches(t)
+	require.Contains(t, commands, name)
+	return commands[name]
+}
+
 func TestVerifyHookCancellation(t *testing.T) {
 	withRegisteredOps(t, commandop.GetOp())
 	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
 	require.NoError(t, err)
-	r, err := recipe.LoadRecipeFromString(data)
+	loaded, err := recipe.LoadRecipeFromString(data)
 	require.NoError(t, err)
-	for stop, name := range []string{"ubuntu-arm64", "ubuntu-amd64", "macos-arm64", "environment", "modules", "integration", "skills", "summary"} {
-		t.Run(name, func(t *testing.T) {
-			jobCtx, gitCtx := GenerateTestContext()
-			script := &catchScriptedJobContext{jobKey: jobdb.JobKey{TenantId: "tenant", JobId: "verify-cancel"}}
-			for i := 0; i < stop; i++ {
-				script.results = append(script.results, catchTaskResult{out: catchOutput(t, gitCtx, map[string]interface{}{
-					"success": true, "exit_code": 0, "timed_out": false, "stdout": "", "error_message": "",
-				})})
-			}
-			script.results = append(script.results, catchTaskResult{err: context.Canceled})
-			inputs := map[string]interface{}{"api_version": "c2.build-hook/v1", "request": "verify", "target_directory": ".", "candidate": "candidate", "base": "base", "documents": map[string]interface{}{}}
-			out, _, runErr := ExecuteRecipe(catchWorkflowContext(script), *r, inputs, jobCtx, gitCtx)
-			require.ErrorIs(t, runErr, context.Canceled)
-			require.Empty(t, out)
-			require.Equal(t, stop+1, script.calls, "cancellation must not run later checks or reporting")
-		})
-	}
+	jobCtx, gitCtx := GenerateTestContext()
+	script := &catchScriptedJobContext{jobKey: jobdb.JobKey{TenantId: "tenant", JobId: "verify-cancel"}, results: []catchTaskResult{{err: context.Canceled}}}
+	inputs := map[string]any{"api_version": "c2.build-hook/v1", "request": "verify", "target_directory": ".", "candidate": "candidate", "base": "base", "documents": map[string]any{}}
+	out, _, runErr := ExecuteRecipe(catchWorkflowContext(script), *loaded, inputs, jobCtx, gitCtx)
+	require.ErrorIs(t, runErr, context.Canceled)
+	require.Empty(t, out)
+	require.Equal(t, 1, script.calls, "cancellation must not run reporting")
 }
 
 func TestVerifyHookReport(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
+	helper, err := filepath.Abs("../../../.c2/recipes/hooks/build/verify-summary.cjs")
 	require.NoError(t, err)
-	r, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	state := r.RecipeImpl.(*recipe.RecipeState)
-	node := state.States.States["summarize"].Node.NodeImpl.(*recipe.NodeOp)
 	root := t.TempDir()
 	inbox, outbox := filepath.Join(root, "inbox"), filepath.Join(root, "outbox")
 	require.NoError(t, os.Mkdir(inbox, 0700))
 	require.NoError(t, os.Mkdir(outbox, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(inbox, "environment.log"), []byte("Go 1.26.1\nNode v24.0.0\nOptional Docker absent\n"), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(inbox, "tests.log"), []byte(strings.Repeat("large output\n", 10000)+"--- SKIP: TestDocker (0.00s)\n"), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(inbox, "ubuntu-amd64.log"), []byte(`{"Action":"skip","Test":"TestOptionalAMD64"}`+"\n"), 0600))
-	cmd := exec.Command("bash", "-c", node.Inputs["run"].(string))
+	require.NoError(t, os.WriteFile(filepath.Join(inbox, "target_runtime.log"), []byte(strings.Repeat("large output\n", 10000)+"--- SKIP: TestDocker (0.00s)\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(inbox, "ubuntu_amd64_compiler.log"), []byte(`{"Action":"skip","Test":"TestOptionalAMD64"}`+"\n"), 0600))
+	cmd := exec.Command("node", helper)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "INBOX="+inbox, "OUTBOX="+outbox, "CANDIDATE=candidate; $(touch never-execute)", "BASE=base", "VERDICT=failed")
-	for i := 0; i < 7; i++ {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("RESULT_%d=failed", i), fmt.Sprintf("DETAIL_%d={\"success\":false}", i))
-	}
+	cmd.Env = append(os.Environ(), "INBOX="+inbox, "OUTBOX="+outbox, "CANDIDATE=candidate; $(touch never-execute)", "BASE=base", "API_VERSION=c2.build-hook/v1", "CHECKS={}", "JOIN_ERROR=fixture launch failed")
 	stdout, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(stdout))
 	require.LessOrEqual(t, len(stdout), 8192)
 	report, err := os.ReadFile(filepath.Join(outbox, "summary.md"))
 	require.NoError(t, err)
-	for _, text := range []string{"candidate; $(touch never-execute)", "Go 1.26.1", "Node v24.0.0", "--- SKIP: TestDocker", "TestOptionalAMD64", "Evidence unavailable: modules.log", "Evidence unavailable: skills.log", "Evidence unavailable: macos-arm64.log"} {
+	for _, text := range []string{"candidate; $(touch never-execute)", "--- SKIP: TestDocker", "TestOptionalAMD64", "check_modules: failed or not run (log unavailable)", "check_skills: failed or not run (log unavailable)", "Parallel join failed: fixture launch failed"} {
 		require.Contains(t, string(report), text)
 	}
+	evidence, err := os.ReadFile(filepath.Join(outbox, "tests.log"))
+	require.NoError(t, err)
+	require.Contains(t, string(evidence), strings.Repeat("large output\n", 10000))
+	require.Contains(t, string(evidence), "Incomplete composite")
 	_, err = os.Stat(filepath.Join(root, "never-execute"))
 	require.True(t, os.IsNotExist(err), "candidate input must be treated as data")
 }
 
 func TestVerifyHookScratchCleanup(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	rec, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	states := rec.RecipeImpl.(*recipe.RecipeState).States.States
+	commands, _ := verifyHookBranches(t)
 	const trapLine = `trap "$VERIFY_CLEANUP" EXIT`
 	var cleanup string
-	for _, name := range []string{"test_ubuntu_arm64", "test_ubuntu_amd64", "test_macos_arm64", "check_modules", "test_integration", "check_skills"} {
-		inputs := states[name].Node.NodeImpl.(*recipe.NodeOp).Inputs
+	for name, command := range commands {
+		if name == "check_environment" {
+			continue
+		}
+		inputs := command.Inputs
 		require.Contains(t, inputs["run"], trapLine, name)
 		trap := inputs["env"].(map[string]any)["VERIFY_CLEANUP"].(string)
 		require.NotEmpty(t, trap, name)
@@ -143,75 +172,14 @@ func TestVerifyHookScratchCleanup(t *testing.T) {
 }
 
 func TestVerifyHookChildWorkspaceEvidenceGuard(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	loaded, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	states := loaded.RecipeImpl.(*recipe.RecipeState).States.States
-	matrix := states["test_ubuntu_arm64"].Node.NodeImpl.(*recipe.NodeOp).Inputs["run"].(string)
-	for _, platform := range []string{"test_ubuntu_amd64", "test_macos_arm64"} {
-		require.Equal(t, matrix, states[platform].Node.NodeImpl.(*recipe.NodeOp).Inputs["run"], platform)
-	}
-	_, rest, found := strings.Cut(matrix, "node - \"$OUTBOX/$TEST_LOG\" <<'JS'\n")
-	require.True(t, found)
-	code, _, found := strings.Cut(rest, "\nJS\n")
-	require.True(t, found)
-
-	const rejectTest = "TestChildLaunchRejectsMissingInheritedSnapshot"
-	required := map[string][]string{
-		"ops/recipe":      {"TestChildInheritsScopedSnapshotAndKeepsIndependentLineage", rejectTest},
-		"worker/compiler": {"TestWorkspaceExactRevisionHookLaunchesChildrenWithoutSnapshot", "TestWorkspaceExplicitChildrenRestoreSnapshotWithoutAdoptingChildChanges"},
-	}
-	for _, mode := range []string{"passed", "missing", "skipped", "subcase-skipped", "failed", "wrong-package"} {
-		t.Run(mode, func(t *testing.T) {
-			var log strings.Builder
-			log.WriteString("Platform: fixture (expected fixture)\n")
-			writeEvent := func(action, pkg, name string) {
-				fmt.Fprintf(&log, `{"Action":%q,"Package":"github.com/colony-2/c2j/pkg/%s","Test":%q}`+"\n", action, pkg, name)
-			}
-			for pkg, names := range required {
-				for _, name := range names {
-					action, eventPkg := "pass", pkg
-					if name == rejectTest {
-						switch mode {
-						case "missing":
-							continue
-						case "skipped":
-							action = "skip"
-						case "subcase-skipped":
-							writeEvent("skip", pkg, name+"/unpublished_head")
-						case "failed":
-							action = "fail"
-						case "wrong-package":
-							eventPkg = "worker/compiler"
-						}
-					}
-					writeEvent(action, eventPkg, name)
-				}
-			}
-			path := filepath.Join(t.TempDir(), "matrix.log")
-			require.NoError(t, os.WriteFile(path, []byte(log.String()), 0600))
-			cmd := exec.Command("node", "-", path)
-			cmd.Stdin = strings.NewReader(code)
-			out, err := cmd.CombinedOutput()
-			if mode == "passed" {
-				require.NoError(t, err, string(out))
-				require.Contains(t, string(out), "All four child workspace regressions passed without skips.")
-			} else {
-				require.Error(t, err, string(out))
-				require.Contains(t, string(out), "Child workspace acceptance missing, skipped or failed: github.com/colony-2/c2j/pkg/ops/recipe/"+rejectTest)
-			}
-		})
-	}
+	cmd := exec.Command("node", "--test", "../../../testdata/recipes/verify-hook/matrix.test.cjs")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
 }
 
 func TestVerifyHookSubmissionEnvironmentAndGate(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	r, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	state := r.RecipeImpl.(*recipe.RecipeState)
-	node := state.States.States["test_integration"].Node.NodeImpl.(*recipe.NodeOp)
+	node := verifyHookTarget(t, "target_runtime")
+	scenarios := verifyHookTarget(t, "target_scenarios")
 	require.Equal(t, "120m", node.Inputs["timeout"])
 	for _, fixture := range []struct {
 		name                     string
@@ -388,9 +356,18 @@ fi
 			require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/bash\ntest \"$*\" = 'rev-parse HEAD' || exit 2\nprintf '%s\\n' \"$C2J_TIMED_EAGAIN_CANDIDATE\"\n"), 0700))
 			require.NoError(t, os.WriteFile(filepath.Join(bin, "go"), []byte(mock), 0700))
 			commands := filepath.Join(root, "commands")
-			cmd := exec.Command("bash", "-c", node.Inputs["run"].(string))
+			// The worker provenance preamble is exercised by the real native hook.
+			// This fixture swaps only that preamble so it can run with a recording Go binary.
+			fixtureShell := func(command *recipe.NodeOp) string {
+				source := command.Inputs["run"].(string)
+				start := strings.Index(source, `test "$(uname -s -m)"`)
+				end := strings.Index(source, "# Tests create their own embedded jobs")
+				require.Greater(t, end, start)
+				return source[:start] + source[end:]
+			}
+			cmd := exec.Command("bash", "-c", fixtureShell(node))
 			cmd.Dir = root
-			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "OUTBOX="+outbox, "COMMANDS="+commands, "FAIL_GATE="+fixture.failGate, fmt.Sprintf("MISSING_WAIT_GOAL=%t", fixture.missingWaitGoal), fmt.Sprintf("MISSING_COMPILER_READINESS=%t", fixture.missingCompilerReadiness), "C2J_CURRENT_JOB_ID=live", "C2J_CHILD_JOB_TOKEN=live", "C2J_WORKSPACE_ROOT=live", "C2J_JOBDB=embed:///", "C2J_TENANT_ID=live", "C2J_OBJECT_OUTBOX=live", "C2J_TEST_SUBMIT_BINARY=/stale/c2j", "C2J_REQUIRE_EXECUTION_BASE_CATALOG=true")
+			cmd.Env = append(os.Environ(), "TEST_LOG=tests.log", "PATH="+bin+":"+os.Getenv("PATH"), "OUTBOX="+outbox, "COMMANDS="+commands, "FAIL_GATE="+fixture.failGate, fmt.Sprintf("MISSING_WAIT_GOAL=%t", fixture.missingWaitGoal), fmt.Sprintf("MISSING_COMPILER_READINESS=%t", fixture.missingCompilerReadiness), "C2J_CURRENT_JOB_ID=live", "C2J_CHILD_JOB_TOKEN=live", "C2J_WORKSPACE_ROOT=live", "C2J_JOBDB=embed:///", "C2J_TENANT_ID=live", "C2J_OBJECT_OUTBOX=live", "C2J_TEST_SUBMIT_BINARY=/stale/c2j", "C2J_REQUIRE_EXECUTION_BASE_CATALOG=true")
 			cmd.Env = append(cmd.Env, "VERIFY_CLEANUP="+node.Inputs["env"].(map[string]any)["VERIFY_CLEANUP"].(string))
 			cmd.Env = append(cmd.Env, "HISTORY_GATE_EVENTS="+historyEvents, "CATALOG_GATE_EVENTS="+catalogEvents, "CLONE_GATE_EVENTS="+cloneEvents)
 			cmd.Env = append(cmd.Env, "TIMED_EAGAIN_EVENTS="+timedEvents, "C2J_TIMED_EAGAIN_CANDIDATE="+timedGateCandidate)
@@ -402,6 +379,16 @@ fi
 			out, err := cmd.CombinedOutput()
 			log, logErr := os.ReadFile(filepath.Join(outbox, "tests.log"))
 			require.NoError(t, logErr)
+			if err == nil {
+				second := exec.Command("bash", "-c", fixtureShell(scenarios))
+				second.Dir = cmd.Dir
+				second.Env = append(cmd.Env, "TEST_LOG=scenarios.log")
+				cmd = second
+				out, err = cmd.CombinedOutput()
+				nextLog, readErr := os.ReadFile(filepath.Join(outbox, "scenarios.log"))
+				require.NoError(t, readErr)
+				log = append(log, nextLog...)
+			}
 			if fixture.unexpectedTimedJobDB {
 				require.Error(t, err)
 				require.Equal(t, 1, cmd.ProcessState.ExitCode())
@@ -644,11 +631,7 @@ func inputHistoryGateEvidence(mode string) []byte {
 }
 
 func TestVerifyHookInputHistoryEvidenceGuard(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	r, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	node := r.RecipeImpl.(*recipe.RecipeState).States.States["test_integration"].Node.NodeImpl.(*recipe.NodeOp)
+	node := verifyHookTarget(t, "target_runtime")
 	shell := node.Inputs["run"].(string)
 	marker := "node - \"$scratch/input-history.json\" <<'JS'\n"
 	start := strings.Index(shell, marker)
@@ -674,12 +657,7 @@ func TestVerifyHookInputHistoryEvidenceGuard(t *testing.T) {
 }
 
 func TestVerifyHookWorkspaceDiffEvidenceGuard(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	r, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	state := r.RecipeImpl.(*recipe.RecipeState)
-	node := state.States.States["test_integration"].Node.NodeImpl.(*recipe.NodeOp)
+	node := verifyHookTarget(t, "target_runtime")
 	shell := node.Inputs["run"].(string)
 	start := strings.Index(shell, "node - \"$scratch/saved-diff.json\" <<'JS'\n")
 	require.NotEqual(t, -1, start)
@@ -788,11 +766,7 @@ func TestVerifyHookWorkspaceDiffEvidenceGuard(t *testing.T) {
 }
 
 func TestVerifyHookLeaseParentageEvidenceGuard(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	r, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	node := r.RecipeImpl.(*recipe.RecipeState).States.States["test_integration"].Node.NodeImpl.(*recipe.NodeOp)
+	node := verifyHookTarget(t, "target_runtime")
 	shell := node.Inputs["run"].(string)
 	marker := "node - \"$scratch/parentage.json\" <<'JS'\n"
 	start := strings.Index(shell, marker)
@@ -875,12 +849,7 @@ func catalogGateEvidence(t *testing.T, run string) []byte {
 }
 
 func TestVerifyHookExecutionBaseEvidenceGuard(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	r, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	state := r.RecipeImpl.(*recipe.RecipeState)
-	node := state.States.States["test_integration"].Node.NodeImpl.(*recipe.NodeOp)
+	node := verifyHookTarget(t, "target_runtime")
 	shell := node.Inputs["run"].(string)
 	marker := "node - \"$scratch/execution-bases.json\" <<'JS'\n"
 	start := strings.Index(shell, marker)
@@ -981,11 +950,7 @@ func cloneGateEvidence(mode string) []byte {
 }
 
 func TestVerifyHookCloneEvidenceGuard(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	r, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	node := r.RecipeImpl.(*recipe.RecipeState).States.States["test_integration"].Node.NodeImpl.(*recipe.NodeOp)
+	node := verifyHookTarget(t, "target_runtime")
 	shell := node.Inputs["run"].(string)
 	marker := "node - \"$scratch/clone-repack.json\" <<'JS'\n"
 	start := strings.Index(shell, marker)
@@ -1017,11 +982,7 @@ func TestVerifyHookCloneEvidenceGuard(t *testing.T) {
 }
 
 func TestVerifyHookResponsePersistenceEvidenceGuard(t *testing.T) {
-	data, err := os.ReadFile("../../../.c2/recipes/hooks/build/verify.yaml")
-	require.NoError(t, err)
-	r, err := recipe.LoadRecipeFromString(data)
-	require.NoError(t, err)
-	node := r.RecipeImpl.(*recipe.RecipeState).States.States["test_integration"].Node.NodeImpl.(*recipe.NodeOp)
+	node := verifyHookTarget(t, "target_scenarios")
 	shell := node.Inputs["run"].(string)
 	marker := "node - \"$scratch/response-unexpected/summary.json\" <<'JS'\n"
 	start := strings.Index(shell, marker)

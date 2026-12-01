@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	inputop "github.com/colony-2/c2j/pkg/input"
 	coreops "github.com/colony-2/c2j/pkg/ops"
@@ -281,19 +282,32 @@ func TestResponseSubmissionGateDeadline(t *testing.T) {
 	c, target := responsePersistenceCase(false, "healthy")
 	c.Runtime.Controls.Scenario.Events = append(c.Runtime.Controls.Scenario.Events, ScenarioEvent{ID: "never", Kind: "settled", Job: "root", Status: "completed"})
 	c.Runtime.Responses[0].Submission.AfterAll = []string{"never"}
-	result := RunCase(context.Background(), HarnessOptions{Deps: coreops.NewServiceDepsBuilder().Build(), FixtureRoot: t.TempDir(), WorkRoot: t.TempDir()}, "gate-deadline", target, c, ExecutionOptions{Timeout: "2s"})
-	require.NotNil(t, result.Runtime, result.FailureReason)
+	const tenant = "gate-deadline"
+	opts := HarnessOptions{FixtureRoot: t.TempDir(), WorkRoot: t.TempDir()}.withDefaults()
+	request := caseInput{TargetRecipe: target, Case: c, Execution: ExecutionOptions{Timeout: "60s"}}
+	prepared := prepareCase(t.Context(), opts, tenant, request)
+	require.True(t, prepared.Validation.Valid, issueSummary(prepared.Validation.Errors))
+	var gateCtx context.Context
+	result := runRuntimeCase(t.Context(), opts, tenant, request, prepared, func(parent context.Context) (context.Context, context.CancelFunc) {
+		var cancel context.CancelFunc
+		gateCtx, cancel = context.WithTimeout(parent, 2*time.Second)
+		return gateCtx, cancel
+	})
+	require.NotEqual(t, "passed", result.Status)
+	require.NotNil(t, result.Runtime, "missing runtime evidence: %s", result.FailureReason)
 	for _, event := range result.Runtime.Events {
 		require.NotEqual(t, "response_release", event.Kind, "deadline must prevent fixture submission")
 	}
 	for _, submission := range result.Runtime.Submissions {
 		require.False(t, submission.Attempted)
 	}
-	require.NotEqual(t, "passed", result.Status)
-	require.Contains(t, result.FailureReason, "context deadline exceeded")
+	require.Len(t, result.Runtime.Submissions, 1, "missing pending submission evidence: %s", result.FailureReason)
+	require.NotNil(t, gateCtx, "worker did not stop after pending response capture: %s", result.FailureReason)
+	require.ErrorIs(t, gateCtx.Err(), context.DeadlineExceeded, result.FailureReason)
+	require.Contains(t, result.FailureReason, context.DeadlineExceeded.Error())
 	require.Contains(t, result.FailureReason, "unresolved scenario event never")
 	require.NotNil(t, result.Runtime.Controls, result.FailureReason)
-	require.NotNil(t, result.Runtime.Controls.Final, result.FailureReason)
+	require.NotNil(t, result.Runtime.Controls.Final, "missing final job evidence: %s", result.FailureReason)
 	require.NotEqual(t, "CANCELLED", result.Runtime.Controls.Final.Status)
 }
 

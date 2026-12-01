@@ -60,11 +60,12 @@ type runtimeFixture struct {
 	ctl                 *workerworkflow.SWFWorkflowControl
 }
 
-func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, req caseInput, prepared preparedCase) (result CaseRunResult) {
+func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, req caseInput, prepared preparedCase, deadlineAfterWorkerStop func(context.Context) (context.Context, context.CancelFunc)) (result CaseRunResult) {
 	start := time.Now()
 	result = CaseRunResult{CaseId: req.Case.ID, CaseHash: prepared.Validation.CaseHash, Status: "failed"}
 	defer func() { result.DurationMs = time.Since(start).Milliseconds() }()
-	ctx, cancel := context.WithTimeout(celltest.Context(parent), parseTimeout(req.Execution.Timeout, 60*time.Second))
+	fixtureCtx := celltest.Context(parent)
+	ctx, cancel := context.WithTimeout(fixtureCtx, parseTimeout(req.Execution.Timeout, 60*time.Second))
 	defer cancel()
 	root, err := os.MkdirTemp("", "c2j-runtime-case-*")
 	if err != nil {
@@ -150,7 +151,6 @@ func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, 
 		result.FailureReason = err.Error()
 		return
 	}
-	controlCtx := ctx
 	f.rootJobID = key.Key().JobId
 	if len(f.c.Mocks.Includes) > 0 {
 		f.includeInvocations = map[string]int{}
@@ -197,7 +197,7 @@ func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, 
 			break
 		}
 		if f.c.Runtime.Controls != nil {
-			if err := f.pumpControls(controlCtx, rt, tenant); err != nil {
+			if err := f.pumpControls(ctx, rt, tenant); err != nil {
 				result.FailureReason = err.Error()
 				break
 			}
@@ -264,6 +264,13 @@ func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, 
 			if e != nil {
 				result.FailureReason = e.Error()
 				break
+			}
+			if deadlineAfterWorkerStop != nil && session.cancel == nil && ctx.Err() == nil {
+				cancel()
+				var cancelGate context.CancelFunc
+				ctx, cancelGate = deadlineAfterWorkerStop(fixtureCtx)
+				defer cancelGate()
+				deadlineAfterWorkerStop = nil
 			}
 			if complete {
 				// The scenario pass can observe terminal settlement after the loop's
