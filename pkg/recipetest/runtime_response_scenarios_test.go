@@ -282,10 +282,19 @@ func TestResponseSubmissionGateDeadline(t *testing.T) {
 	c.Runtime.Controls.Scenario.Events = append(c.Runtime.Controls.Scenario.Events, ScenarioEvent{ID: "never", Kind: "settled", Job: "root", Status: "completed"})
 	c.Runtime.Responses[0].Submission.AfterAll = []string{"never"}
 	result := RunCase(context.Background(), HarnessOptions{Deps: coreops.NewServiceDepsBuilder().Build(), FixtureRoot: t.TempDir(), WorkRoot: t.TempDir()}, "gate-deadline", target, c, ExecutionOptions{Timeout: "2s"})
+	require.NotNil(t, result.Runtime, result.FailureReason)
+	for _, event := range result.Runtime.Events {
+		require.NotEqual(t, "response_release", event.Kind, "deadline must prevent fixture submission")
+	}
+	for _, submission := range result.Runtime.Submissions {
+		require.False(t, submission.Attempted)
+	}
 	require.NotEqual(t, "passed", result.Status)
-	require.False(t, result.Runtime.Submissions[0].Attempted)
+	require.Contains(t, result.FailureReason, "context deadline exceeded")
+	require.Contains(t, result.FailureReason, "unresolved scenario event never")
+	require.NotNil(t, result.Runtime.Controls, result.FailureReason)
+	require.NotNil(t, result.Runtime.Controls.Final, result.FailureReason)
 	require.NotEqual(t, "CANCELLED", result.Runtime.Controls.Final.Status)
-	require.True(t, strings.Contains(result.FailureReason, "response") || strings.Contains(result.FailureReason, "event"), result.FailureReason)
 }
 
 func TestResponseSubmissionLegacyCannotBypassGate(t *testing.T) {
