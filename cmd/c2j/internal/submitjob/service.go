@@ -16,6 +16,7 @@ import (
 	"github.com/colony-2/c2j/pkg/cellref"
 	"github.com/colony-2/c2j/pkg/childbroker"
 	"github.com/colony-2/c2j/pkg/executioncatalog"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobref"
 	"github.com/colony-2/c2j/pkg/recipe"
 	"github.com/colony-2/c2j/pkg/recipejob"
@@ -51,6 +52,13 @@ func Run(ctx context.Context, opts Options) error {
 	inputs, err := loadInputs(opts)
 	if err != nil {
 		return err
+	}
+	var config jobconfig.Values
+	if opts.ConfigJSON != "" {
+		config, err = jobconfig.Parse(opts.ConfigJSON)
+		if err != nil {
+			return err
+		}
 	}
 	if err := requirePrompt(&opts, inputs); err != nil {
 		return err
@@ -149,6 +157,7 @@ func Run(ctx context.Context, opts Options) error {
 		Target:                target,
 		Recipe:                recipeName,
 		Inputs:                inputs,
+		Config:                config,
 		Artifacts:             submitArtifacts,
 		Parent:                parentContext,
 		SubmittedAt:           &submittedAt,

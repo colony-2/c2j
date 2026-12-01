@@ -120,16 +120,17 @@ func (p *JobDBOverrides) UnmarshalJSON(raw []byte) error {
 // The same public jobdb key holds a complete grant or presence-aware overrides.
 // Go callers use Overrides with Inherit, and JobDB for a replacement grant.
 type specWire struct {
-	Inherit bool   `yaml:"inherit,omitempty" json:"inherit,omitempty"`
-	JobDB   any    `yaml:"jobdb,omitempty" json:"jobdb,omitempty"`
-	Limit   *Limit `yaml:"limit,omitempty" json:"limit,omitempty"`
+	JobConfigSet bool   `yaml:"job_config_set,omitempty" json:"job_config_set,omitempty"`
+	Inherit      bool   `yaml:"inherit,omitempty" json:"inherit,omitempty"`
+	JobDB        any    `yaml:"jobdb,omitempty" json:"jobdb,omitempty"`
+	Limit        *Limit `yaml:"limit,omitempty" json:"limit,omitempty"`
 }
 
 func (p Spec) wire() (specWire, error) {
 	if err := p.Validate(); err != nil {
 		return specWire{}, err
 	}
-	w := specWire{Inherit: p.Inherit, Limit: p.Limit}
+	w := specWire{Inherit: p.Inherit, Limit: p.Limit, JobConfigSet: p.JobConfigSet}
 	if p.Inherit && p.Overrides != nil {
 		w.JobDB = p.Overrides
 	}

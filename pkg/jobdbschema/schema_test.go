@@ -247,10 +247,10 @@ func TestExactJobSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hash != "sha256:52def8e5e6af91f3141b81ed0b8e5e3d5ebf9300f1becccde5ea17ee2c91be9a" {
+	if hash != "sha256:c00a7a0616c70ead9f63e02d78df5ea8009c56c33338dee2ea656df55e683624" {
 		t.Fatalf("unexpected schema hash: %s", hash)
 	}
-	for _, extra := range []string{"", `,"available_at":"2027-01-01T12:20:00.123456789Z"`, `,"available_at":12`, `,"goal_id":"stale"`, `,"unknown":true`, `,"job_id":12`} {
+	for _, extra := range []string{"", `,"available_at":"2027-01-01T12:20:00.123456789Z"`, `,"config":{"color":false}`, `,"config":[]`, `,"available_at":12`, `,"goal_id":"stale"`, `,"unknown":true`, `,"job_id":12`} {
 		t.Run(extra, func(t *testing.T) {
 			rt := toyruntime.New(toyruntime.WithProjects(jobdbcelltest.UnrestrictedProjects{}))
 			ctx := celltest.Context(context.Background())
@@ -261,7 +261,7 @@ func TestExactJobSchema(t *testing.T) {
 			}
 			raw := json.RawMessage(`{"tenantId":"tenant","cell":"test","cell_repo":"example.test/test","recipe":"build","context":{},"inputs":{"goal_id":"nested"}` + extra + `}`)
 			_, err = rt.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "dest", JobType: "recipe", Cell: "test", CellRepo: "example.test/test", Schema: &jobdb.JobSchemaSelector{Hash: hash}, Data: &jobdb.SimpleTaskData{Data: raw}}})
-			valid := extra == "" || extra == `,"available_at":"2027-01-01T12:20:00.123456789Z"`
+			valid := extra == "" || extra == `,"available_at":"2027-01-01T12:20:00.123456789Z"` || extra == `,"config":{"color":false}`
 			if valid && err != nil {
 				t.Fatal(err)
 			}

@@ -79,6 +79,7 @@ need another worker. A runner timeout leaves the durable submission pending.`,
 	cmd.MarkFlagsMutuallyExclusive("advanced-recipe", "advanced-recipe-file", "recipe", "recipe-file")
 	flags.StringVar(&opts.InputsJSON, "inputs-json", "", "Inline JSON object for recipe inputs")
 	flags.StringVar(&opts.InputsFile, "inputs-file", "", "Path to a JSON or YAML file containing recipe inputs")
+	flags.StringVar(&opts.ConfigJSON, "config-json", "", "Inline JSON object for initial job config")
 	flags.StringVar(&opts.PromptFile, "prompt-file", "", "Read the prompt from a UTF-8 text file (exclusive with positional prompt or inputs.prompt)")
 	flags.StringVar(&opts.Title, "title", "", "Optional job title, inserted as inputs.title")
 	flags.StringArrayVar(&opts.ArtifactSpecs, "artifact", nil, "Attach a local file as a job artifact; repeatable, accepts PATH or NAME=PATH")

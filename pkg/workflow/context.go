@@ -7,6 +7,7 @@ import (
 
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/hookpolicy"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/ops"
 	"github.com/colony-2/c2j/pkg/recipe"
 	"github.com/colony-2/c2j/pkg/template"
@@ -15,6 +16,7 @@ import (
 )
 
 type Context struct {
+	JobConfig          *jobconfig.State
 	ParallelDefinition recipe.RecipeMetadata
 	ConstBranch        bool
 	SkipNodeWhen       bool

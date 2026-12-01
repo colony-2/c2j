@@ -76,6 +76,18 @@ func TestRestartExplicitSelectors(t *testing.T) {
 	}
 }
 func joinArgs(args []string) string { raw, _ := json.Marshal(args); return string(raw) }
+func TestJobConfigRestartCLI(t *testing.T) {
+	probe := &restartProbe{}
+	_, err := executeRestartTest(newRestartCommand(restartTestOpen(probe)), "job", "--chapter", "0", "--request-id", "config", "--config-json", `{"enabled":false,"label":null}`)
+	require.NoError(t, err)
+	require.Len(t, probe.requests, 1)
+	require.JSONEq(t, `false`, string(probe.requests[0].Config["enabled"]))
+	require.JSONEq(t, `null`, string(probe.requests[0].Config["label"]))
+	_, err = executeRestartTest(newRestartCommand(restartTestOpen(probe)), "job", "--chapter", "0", "--request-id", "invalid", "--config-json", `[]`)
+	require.ErrorContains(t, err, "job config must be a JSON object")
+	require.Len(t, probe.requests, 1)
+}
+
 func TestRestartPatchFileAndLegacy(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "patch.json")
 	require.NoError(t, os.WriteFile(file, []byte(`[{"op":"add","path":"/sequence/write/outputs/arbitrary","value":[1,null]}]`), 0600))

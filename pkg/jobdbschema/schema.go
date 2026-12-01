@@ -18,7 +18,7 @@ const PreStatusHistorySchemaHash = "sha256:ffb30a5e9baac303627fd62833ab4e4cad2ff
 
 var c2jJobSchema = json.RawMessage(`{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "c2j recipe execution chapter schema v9 (recipe status history)",
+  "description": "c2j recipe execution chapter schema v10 (job config input)",
   "firstChapterShape": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -548,6 +548,9 @@ var c2jJobSchema = json.RawMessage(`{
           "recipe": {
             "type": "string",
             "minLength": 1
+          },
+          "config": {
+            "type": "object"
           },
           "inputs": {
             "type": "object"

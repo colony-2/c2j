@@ -13,6 +13,7 @@ import (
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/git/gitstate"
 	"github.com/colony-2/c2j/pkg/gitprofile"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobcontext"
 	"github.com/colony-2/c2j/pkg/ops"
 	extops "github.com/colony-2/c2j/pkg/ops/extensions"
@@ -31,7 +32,9 @@ const thinPackSentinel = gitstate.ThinPackArtifactName
 type ActivityInvocationRequest struct {
 	// JobSemanticsVersion belongs to the owning immutable start, including
 	// deferred captures and tasks already queued when a worker is replaced.
-	JobSemanticsVersion int `json:"job_semantics_version,omitempty"`
+	JobSemanticsVersion int              `json:"job_semantics_version,omitempty"`
+	JobConfig           jobconfig.Values `json:"job_config,omitempty"`
+	JobConfigWrite      bool             `json:"job_config_write,omitempty"`
 
 	// InputSecrets records compiler-authorized references, not lease grants.
 	InputSecrets     []string                       `json:"input_secrets,omitempty"`
@@ -63,6 +66,7 @@ type ActivityInvocationOutput struct {
 	FailureAttrs      map[string]any                  `json:"failure_attrs,omitempty"`
 	PreparationMS     int64                           `json:"preparation_ms,omitempty"`
 	Configuration     *configuration.Diagnostics      `json:"configuration,omitempty"`
+	JobConfigChange   bool                            `json:"job_config_change,omitempty"`
 	Extension         *extops.ResolvedOp              `json:"extension,omitempty"`
 	SecretSetupMS     int64                           `json:"secret_setup_ms,omitempty"`
 	Setup             *toolenv.Diagnostics            `json:"setup,omitempty"`

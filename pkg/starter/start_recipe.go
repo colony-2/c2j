@@ -12,6 +12,7 @@ import (
 	"github.com/colony-2/c2j/internal/scenariotest"
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/executioncatalog"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobcontext"
 	"github.com/colony-2/c2j/pkg/jobdbschema"
 	"github.com/colony-2/c2j/pkg/jobref"
@@ -191,6 +192,9 @@ func PrepareParallelBranchJob(ctx context.Context, startJob workflowctl.StartJob
 }
 
 func prepareRecipeJob(ctx context.Context, startJob workflowctl.StartJob, opts StartRecipeJobOptions, recipes ...recipe.Recipe) (jobdb.SubmitJob, error) {
+	if err := startJob.Config.Validate(); err != nil {
+		return jobdb.SubmitJob{}, err
+	}
 	if startJob.JobSemanticsVersion != 0 && startJob.JobSemanticsVersion != jobsemantics.Current {
 		return jobdb.SubmitJob{}, fmt.Errorf("fresh preparation requires job_semantics_version 2; replay retained descriptors unchanged")
 	}
@@ -357,6 +361,7 @@ const SubmissionRestartScopeID = "c2j:submission"
 type RestartOptions struct {
 	Goal      string
 	RequestID string
+	Config    jobconfig.Values
 }
 
 // PrepareRestartJob freezes an independent continuation at a recipe scope or submission.
@@ -367,6 +372,9 @@ func PrepareRestartJob(ctx context.Context, engine any, prior jobdb.JobKey, scop
 	if err := jobrestart.ValidatePatch(patch); err != nil {
 		return jobdb.SubmitRestartJobRequest{}, err
 	}
+	if err := opts.Config.Validate(); err != nil {
+		return jobdb.SubmitRestartJobRequest{}, err
+	}
 	if strings.TrimSpace(scopeID) == "" {
 		return jobdb.SubmitRestartJobRequest{}, fmt.Errorf("scope ID is required")
 	}
@@ -374,6 +382,9 @@ func PrepareRestartJob(ctx context.Context, engine any, prior jobdb.JobKey, scop
 	if scopeID == SubmissionRestartScopeID {
 		if patch != nil && len(*patch) > 0 {
 			return jobdb.SubmitRestartJobRequest{}, fmt.Errorf("submission restart does not support context patches; select a recipe scope to patch execution context")
+		}
+		if len(opts.Config) > 0 {
+			return jobdb.SubmitRestartJobRequest{}, jobrestart.ErrSubmissionConfigOverride
 		}
 		// Keep the original input and its artifacts, but no execution header,
 		// setup task results, or prior scope continuations.
@@ -425,12 +436,23 @@ func PrepareRestartJob(ctx context.Context, engine any, prior jobdb.JobKey, scop
 		return jobdb.SubmitRestartJobRequest{}, err
 	}
 
+	var patchPayload json.RawMessage
 	if patch != nil && req.ExecutionRestart != nil {
 		raw, err := json.Marshal(patch)
 		if err != nil {
 			return jobdb.SubmitRestartJobRequest{}, err
 		}
-		req.ExecutionRestart.Payload = raw
+		patchPayload = raw
+	}
+	if req.ExecutionRestart != nil {
+		req.ExecutionRestart.Payload = patchPayload
+		if len(opts.Config) > 0 {
+			raw, err := json.Marshal(jobconfig.RestartPayload{Version: 1, Config: opts.Config, Patch: patchPayload})
+			if err != nil {
+				return jobdb.SubmitRestartJobRequest{}, err
+			}
+			req.ExecutionRestart.Payload = raw
+		}
 	}
 
 	if strings.TrimSpace(opts.RequestID) == "" {

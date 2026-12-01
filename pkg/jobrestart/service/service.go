@@ -51,6 +51,12 @@ func (s *Service) Restart(ctx context.Context, q Request) (*Response, error) {
 	if err := jobrestart.ValidatePatch(q.Patch); err != nil {
 		return nil, err
 	}
+	if len(q.Config) > 0 && q.Operation != "submit" {
+		return nil, fmt.Errorf("job config overrides require restart submission")
+	}
+	if err := q.Config.Validate(); err != nil {
+		return nil, err
+	}
 	if s.Engine == nil {
 		return nil, fmt.Errorf("restart history/replay capability unavailable")
 	}
@@ -84,13 +90,18 @@ func (s *Service) Restart(ctx context.Context, q Request) (*Response, error) {
 		snapshot, err := live.InspectRestartContextByScopeID(ctx, s.Engine, key, run.Execution, point.ScopeID, provider, resolver)
 		return &Response{Context: snapshot}, err
 	case "submit":
-		if point.ScopeID == starter.SubmissionRestartScopeID && q.Patch != nil && len(*q.Patch) > 0 {
-			return nil, fmt.Errorf("submission restart does not support context patches; select a recipe scope")
+		if point.ScopeID == starter.SubmissionRestartScopeID {
+			if q.Patch != nil && len(*q.Patch) > 0 {
+				return nil, fmt.Errorf("submission restart does not support context patches; select a recipe scope")
+			}
+			if len(q.Config) > 0 {
+				return nil, jobrestart.ErrSubmissionConfigOverride
+			}
 		}
 		if s.Submit == nil {
 			return nil, fmt.Errorf("authorized restart submission capability unavailable; this worker only supports restart inspection")
 		}
-		ref, err := s.Submit(ctx, key, point.ScopeID, q.Patch, starter.RestartOptions{RequestID: q.RequestID})
+		ref, err := s.Submit(ctx, key, point.ScopeID, q.Patch, starter.RestartOptions{RequestID: q.RequestID, Config: q.Config})
 		if err != nil {
 			return nil, err
 		}

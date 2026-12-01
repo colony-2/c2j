@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobref"
 	"github.com/colony-2/c2j/pkg/jobrestart"
 	"github.com/colony-2/c2j/pkg/starter"
@@ -55,6 +56,39 @@ func TestSelectorsAndAmbiguousIdentity(t *testing.T) {
 	_, err = Select(points, Selector{Scope: "missing"})
 	require.ErrorContains(t, err, "0 boundaries")
 }
+
+func TestJobConfigRestartSelectors(t *testing.T) {
+	ctx := context.Background()
+	engine := &historyEngine{run: jobdb.GetJobRunResponse{
+		Job:       jobdb.JobRunSummary{JobType: "recipe"},
+		Execution: []jobdb.ExecutionHistoryEntry{eligible("logical", 9)},
+	}}
+	var submitted []string
+	var configs []jobconfig.Values
+	svc := &Service{Engine: engine, Tenant: "tenant", Submit: func(_ context.Context, _ jobdb.JobKey, scope string, _ *task.ContextPatch, opts starter.RestartOptions) (jobref.Ref, error) {
+		submitted = append(submitted, scope)
+		configs = append(configs, opts.Config)
+		return jobref.Ref{JobID: "new"}, nil
+	}}
+	config := jobconfig.Values{"color": json.RawMessage(`"override"`)}
+	for _, selector := range []Selector{{Chapter: new(int64)}, {Scope: starter.SubmissionRestartScopeID}} {
+		out, err := svc.Restart(ctx, Request{Operation: "submit", JobID: "job", Selector: selector, Config: config, RequestID: "reject"})
+		require.ErrorIs(t, err, jobrestart.ErrSubmissionConfigOverride)
+		require.Nil(t, out)
+	}
+	require.Empty(t, submitted, "neither submission selector may reach the submitter")
+
+	logicalChapter := int64(9)
+	for _, selector := range []Selector{{Chapter: &logicalChapter}, {Scope: "logical"}} {
+		_, err := svc.Restart(ctx, Request{Operation: "submit", JobID: "job", Selector: selector, Config: config, RequestID: "allow"})
+		require.NoError(t, err)
+	}
+	_, err := svc.Restart(ctx, Request{Operation: "submit", JobID: "job", Selector: Selector{Chapter: new(int64)}, RequestID: "no-override"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"logical", "logical", starter.SubmissionRestartScopeID}, submitted)
+	require.Equal(t, []jobconfig.Values{config, config, nil}, configs)
+}
+
 func TestDiscoverySurvivesUnavailableReplay(t *testing.T) {
 	cause := errors.New("retained recipe source unavailable")
 	engine := &historyEngine{replayErr: cause}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/colony-2/c2j/internal/extensioneagain"
+	"github.com/colony-2/c2j/internal/jobconfigscope"
 	"github.com/colony-2/c2j/internal/jsonexact"
 	"github.com/colony-2/c2j/internal/resourceretry"
 	"github.com/colony-2/c2j/pkg/configuration"
@@ -17,6 +18,7 @@ import (
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/extensionwait"
 	"github.com/colony-2/c2j/pkg/git/gitstate"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobsemantics"
 	"github.com/colony-2/c2j/pkg/metricsruntime"
 	"github.com/colony-2/c2j/pkg/ops"
@@ -96,6 +98,9 @@ func (t *taskWorker) RunTask(local context.Context, ctx jobworkflow.TaskContext,
 	}
 	if err := decode(d, &air); err != nil {
 		return nil, jobdb.ClassifyExecutionInfrastructure(err, jobdb.ExecutionInfrastructureDurableDecode, "c2j.invocation_input", &ctx.JobKey, nil)
+	}
+	if t.reg.Metadata.Type == jobconfig.OpType && (!air.JobConfigWrite || ctx.InvocationID == "") {
+		return nil, jobdb.ErrLeasePermissionDenied
 	}
 	logger = logger.With("node_path", air.GitTaskContext.NodePath, "invoke_hash", air.GitTaskContext.InvokeHash)
 	inArt, err := input.GetArtifacts()
@@ -225,7 +230,7 @@ func (t *taskWorker) RunTask(local context.Context, ctx jobworkflow.TaskContext,
 		defer stopOp()
 	}
 	finishConfig := metricsruntime.Component(opCtx, "configuration", "none")
-	configDiag, err = materializeConfiguration(opCtx, t.reg, &air, ctx.GetConfiguration)
+	configDiag, err = materializeConfiguration(opCtx, t.reg, &air, air.JobConfig.Overlay(ctx.GetConfiguration))
 	finishConfig(err, false)
 	if err != nil {
 		return nil, err
@@ -326,6 +331,9 @@ func (t *taskWorker) RunTask(local context.Context, ctx jobworkflow.TaskContext,
 			"restored_revision", provenance.Snapshot)
 	}
 	jobTool := &ops.TaskBasedJobTool{TaskContext: ctx, Restricted: access}
+	if t.reg.Metadata.Type == jobconfig.OpType {
+		opCtx = jobconfigscope.WithWrite(opCtx)
+	}
 	logical := air
 	out, outArt, err := t.doer.doPrepared(opCtx, jobTool, air, inArt, logger, func(bodyCtx context.Context, restored *gitstate.GitTaskContext) (context.Context, error) {
 		air.GitTaskContext = *restored.GlobalGitTaskContext
@@ -416,6 +424,7 @@ func (t *taskWorker) RunTask(local context.Context, ctx jobworkflow.TaskContext,
 		}
 		return nil, err
 	}
+	out.JobConfigChange = t.reg.Metadata.Type == jobconfig.OpType
 	env, err := coretask.NewOutputEnvelope(coretask.OutputKindActivityInvocationOutput, out)
 	if err != nil {
 		return nil, err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/colony-2/c2j/internal/jsonexact"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	coretask "github.com/colony-2/c2j/pkg/task"
 	workerops "github.com/colony-2/c2j/pkg/worker/ops"
 	"github.com/colony-2/jobdb/pkg/jobdb"
@@ -14,6 +15,24 @@ import (
 type decodedTaskOutput struct {
 	Kind     coretask.OutputKind
 	Activity workerops.ActivityInvocationOutput
+}
+
+func configChangeFromOutcome(raw []byte) (jobconfig.Change, error) {
+	var envelope coretask.OutputEnvelope
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return jobconfig.Change{}, err
+	}
+	var outcome struct {
+		Authorized bool             `json:"job_config_change"`
+		Change     jobconfig.Change `json:"output"`
+	}
+	if err := json.Unmarshal(envelope.Payload, &outcome); err != nil {
+		return jobconfig.Change{}, err
+	}
+	if !outcome.Authorized {
+		return jobconfig.Change{}, fmt.Errorf("job_config_set is missing its built-in outcome marker")
+	}
+	return outcome.Change, outcome.Change.Validate()
 }
 
 func decodeTaskOutput(outputData []byte) (decodedTaskOutput, error) {

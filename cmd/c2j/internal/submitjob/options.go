@@ -44,6 +44,7 @@ type Options struct {
 
 	InputsJSON string
 	InputsFile string
+	ConfigJSON string
 
 	ArtifactSpecs []string
 
@@ -129,7 +130,7 @@ func (o Options) Validate() error {
 	if len(o.WaitUntil) > 1 {
 		return fmt.Errorf("--wait-until accepts at most one occurrence")
 	}
-	if o.ReplayFile != "" && (o.GoalID != "" || o.JobID != "" || o.RequestFile != "" || o.PromptSet || o.Prompt != "" || o.PromptFile != "" || o.Title != "" || o.PromptFileSet || o.TitleSet || o.InputsJSON != "" || o.InputsFile != "" || o.Recipe != "" || o.RecipeFile != "" || len(o.ArtifactSpecs) > 0 || o.FromWorkspace || o.FromWorkspaceNow || o.Self || o.Cell != "" || o.CellRepo != "" || !o.ExecutionRequirements.Empty()) {
+	if o.ReplayFile != "" && (o.GoalID != "" || o.JobID != "" || o.RequestFile != "" || o.PromptSet || o.Prompt != "" || o.PromptFile != "" || o.Title != "" || o.PromptFileSet || o.TitleSet || o.InputsJSON != "" || o.InputsFile != "" || o.ConfigJSON != "" || o.Recipe != "" || o.RecipeFile != "" || len(o.ArtifactSpecs) > 0 || o.FromWorkspace || o.FromWorkspaceNow || o.Self || o.Cell != "" || o.CellRepo != "" || !o.ExecutionRequirements.Empty()) {
 		return fmt.Errorf("--replay cannot override the retained semantic request")
 	}
 	if o.FromWorkspace && o.FromWorkspaceNow {

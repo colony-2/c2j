@@ -56,6 +56,32 @@ The host must grant this exact job and node via `--allow-job-label-node` or its
 trusted startup policy. Recipe permissions do not grant label edits. The op
 uses the active task's live ordinary job lease and has no operator fallback.
 
+### `job_config_set`
+
+Set or remove ordinary, non-secret configuration for subsequent tasks of the
+current job. The node itself must declare `perms.job_config_set: true`.
+
+Inputs:
+
+- `set`: optional map of configuration keys to JSON values.
+- `remove`: optional list of job-level configuration keys to delete. Removal
+  reveals the underlying configuration value or the reference fallback.
+
+Supply at least one key across `set` and `remove`. Do not repeat a key in
+`remove` or include it in both inputs. Do not use secrets or reserved settings.
+
+```yaml
+op: job_config_set
+perms:
+  job_config_set: true
+inputs:
+  set: {release_channel: stable}
+  remove: [temporary_setting]
+```
+
+The normal task outcome records the `set` and `remove` changes. Replay uses
+that recorded outcome without running the op again.
+
 ### `extension_execution`
 
 Run a selector-backed extension op.

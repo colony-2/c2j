@@ -197,6 +197,7 @@ func TestVerifyHookSubmissionEnvironmentAndGate(t *testing.T) {
 		{name: "inspection-gate", failGate: "TestTaskInspectionUsesBackendReadPermissions"},
 		{name: "health-gate", failGate: "^TestHealth"},
 		{name: "recipe-status-gate", failGate: "^TestRecipeStatus"},
+		{name: "job-config-gate", failGate: "^TestJobConfig"},
 		{name: "resource-preparation-gate", failGate: "TestResourceRetryValidation"},
 		{name: "resource-backoff-gate", failGate: "./internal/resourceretry"},
 		{name: "tool-disk-gate", failGate: "^TestToolDisk"},
@@ -451,12 +452,14 @@ fi
 			helperGate := "go test -mod=readonly -count=1 -v -timeout=5m ./pkg/executionruntime -run ^TestLeaseBoundRestartHelperSubmission$\n"
 			inspectionGate := "go test -mod=readonly -count=1 -v -timeout=5m ./pkg/executionruntime -run ^TestTaskInspectionUsesBackendReadPermissions$\n"
 			healthGate := "go test -mod=readonly -race -count=1 -v -timeout=10m ./cmd/c2j/internal/cmd ./cmd/c2j/internal/runjob ./pkg/task ./pkg/executionruntime ./pkg/worker/ops ./pkg/ops/extensions -run ^TestHealth|^TestPrompt\n"
+			jobConfigGate := "go test -mod=readonly -race -count=1 -v -timeout=5m ./pkg/jobconfig ./pkg/worker/compiler ./cmd/c2j/internal/cmd -run ^TestJobConfig"
 			require.True(t, strings.HasPrefix(string(raw), helperGate), "helper regression must run first, after identity isolation")
 			gates := []string{
 				"TestLeaseBoundRestartHelperSubmission$",
 				"TestTaskInspectionUsesBackendReadPermissions$",
 				"^TestHealth",
 				"go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipe ./pkg/task ./pkg/jobdbschema ./pkg/starter ./pkg/worker/compiler -run ^TestRecipeStatus",
+				jobConfigGate,
 				"TestResourceRetryValidation",
 				"./internal/resourceretry",
 				"^TestToolDisk",

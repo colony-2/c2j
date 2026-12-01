@@ -5,13 +5,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobref"
 	"github.com/colony-2/c2j/pkg/task"
 )
+
+var ErrSubmissionConfigOverride = errors.New("submission restart does not support job config overrides; select a recipe scope")
 
 type Selector struct {
 	Scope   string `json:"scope,omitempty"`
@@ -38,6 +42,7 @@ type Request struct {
 	JobID     string             `json:"job_id"`
 	Selector  Selector           `json:"selector"`
 	Patch     *task.ContextPatch `json:"patch,omitempty"`
+	Config    jobconfig.Values   `json:"config,omitempty"`
 	RequestID string             `json:"request_id,omitempty"`
 }
 

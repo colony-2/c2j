@@ -13,6 +13,7 @@ import (
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/executioncatalog"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobcontext"
 	"github.com/colony-2/c2j/pkg/jobref"
 	"github.com/colony-2/c2j/pkg/recipe"
@@ -32,6 +33,7 @@ type BuildStartJobRequest struct {
 	JobID                 string
 	Target                ResolvedTarget
 	Recipe                string
+	Config                jobconfig.Values
 	Inputs                map[string]interface{}
 	Artifacts             []jobdb.Artifact
 	ArtifactRefs          []recipeartifacts.Ref
@@ -117,6 +119,7 @@ func BuildStartJob(req BuildStartJobRequest) (workflowctl.StartJob, error) {
 		TenantId:     tenantID,
 		JobID:        strings.TrimSpace(req.JobID),
 		RecipeName:   recipeName,
+		Config:       req.Config,
 		Inputs:       req.Inputs,
 		Artifacts:    append([]jobdb.Artifact(nil), req.Artifacts...),
 		ArtifactRefs: append([]recipeartifacts.Ref(nil), req.ArtifactRefs...),

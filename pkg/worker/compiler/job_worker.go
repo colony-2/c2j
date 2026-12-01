@@ -9,6 +9,7 @@ import (
 	recipeartifacts "github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/execution"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/metrics"
 	"github.com/colony-2/c2j/pkg/metricsruntime"
 	"github.com/colony-2/c2j/pkg/ops"
@@ -309,6 +310,11 @@ func (j recipeJobWorker) Run(ctx jobworkflow.ExecutionContext, jobData jobdb.Job
 	}
 
 	wCtx := workflow.Context{JobContext: ctx, BeforeScope: j.beforeScope, Logger: logger, ExecutionHookPolicy: input.HookPolicyVersion == workflowctl.ExecutionHookPolicyVersion}
+	if err := input.Config.Validate(); err != nil {
+		return nil, err
+	}
+	wCtx.JobConfig = new(jobconfig.State)
+	wCtx.JobConfig.Apply(jobconfig.Change{Set: input.Config})
 	if input.StatusHistoryVersion == workflowctl.StatusHistoryVersion {
 		status := recipeStatusHistory{readOnly: j.readOnlyReplay, logger: logger}
 		wCtx.RecordStatus = status.record

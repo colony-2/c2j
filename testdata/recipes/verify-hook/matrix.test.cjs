@@ -41,10 +41,9 @@ test('native plans cover all packages and compiler tests exactly once', () => {
   assert.throws(() => plan('complement', packages, registered.filter(name => name !== suspended)), /Missing required compiler test/);
 });
 
-test('Go invocation keeps integration flags and applies the selected package timeout', () => {
+test('Go invocation keeps integration flags and applies the shared package timeout', () => {
   const common = ['test', '-count=1', '-json', '-tags=integration', '-p', '2'];
-  assert.deepEqual(goTestArgs(plan('all', packages), '30m'), [...common, '-timeout=30m', ...packages]);
-  for (const shard of ['heavy', 'complement', 'packages']) {
+  for (const shard of ['all', 'compiler', 'packages', 'heavy', 'complement']) {
     const selection = plan(shard, packages, registered);
     assert.deepEqual(goTestArgs(selection, '45m'), [...common, '-timeout=45m', ...selection.flags, ...selection.packages]);
   }

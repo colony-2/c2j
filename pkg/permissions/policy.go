@@ -20,9 +20,10 @@ const Version = 1
 // grant unless Inherit selects field overrides. Complete include grants authorize
 // callee inputs and bound callee grants.
 type Spec struct {
-	JobDB   *JobDB `yaml:"jobdb,omitempty" json:"jobdb,omitempty"`
-	Limit   *Limit `yaml:"limit,omitempty" json:"limit,omitempty"`
-	Inherit bool   `yaml:"inherit,omitempty" json:"inherit,omitempty"`
+	JobConfigSet bool   `yaml:"job_config_set,omitempty" json:"job_config_set,omitempty"`
+	JobDB        *JobDB `yaml:"jobdb,omitempty" json:"jobdb,omitempty"`
+	Limit        *Limit `yaml:"limit,omitempty" json:"limit,omitempty"`
+	Inherit      bool   `yaml:"inherit,omitempty" json:"inherit,omitempty"`
 	// Overrides is encoded as jobdb when Inherit is true.
 	Overrides *JobDBOverrides `yaml:"-" json:"-"`
 }
@@ -119,19 +120,20 @@ func (p *Spec) Validate() error {
 // Reject unknown fields, nulls, aliases and merges rather than silently ignoring
 // an intended restriction. This strictness is local to the permission subtree.
 func (p *Spec) UnmarshalYAML(n *yaml.Node) error {
-	shape := map[string]any{"jobdb": grantShape(), "limit": map[string]any{"jobdb": grantShape()}, "inherit": "bool"}
+	shape := map[string]any{"jobdb": grantShape(), "limit": map[string]any{"jobdb": grantShape()}, "inherit": "bool", "job_config_set": "bool"}
 	if err := validateYAML(n, shape, "perms"); err != nil {
 		return err
 	}
 	var out struct {
-		Inherit bool      `yaml:"inherit"`
-		JobDB   yaml.Node `yaml:"jobdb"`
-		Limit   *Limit    `yaml:"limit"`
+		JobConfigSet bool      `yaml:"job_config_set"`
+		Inherit      bool      `yaml:"inherit"`
+		JobDB        yaml.Node `yaml:"jobdb"`
+		Limit        *Limit    `yaml:"limit"`
 	}
 	if err := n.Decode(&out); err != nil {
 		return err
 	}
-	*p = Spec{Inherit: out.Inherit, Limit: out.Limit}
+	*p = Spec{Inherit: out.Inherit, Limit: out.Limit, JobConfigSet: out.JobConfigSet}
 	if out.JobDB.Kind != 0 {
 		if p.Inherit {
 			p.Overrides = &JobDBOverrides{}

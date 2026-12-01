@@ -9,6 +9,7 @@ import (
 	"time"
 
 	recipeartifacts "github.com/colony-2/c2j/pkg/artifacts"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/metrics"
 	"github.com/colony-2/c2j/pkg/ops"
 	"github.com/colony-2/c2j/pkg/recipe"
@@ -146,13 +147,28 @@ func executeNodeScopeWithCatchFilter(ctx workflow.Context, parent *template.Reso
 	if !retrySteps && meta.Retry != nil && (!parent.Options.CatchBeforeRetry || len(meta.Catch) > 0) {
 		options.Retry = *meta.Retry
 	}
+	configApplied := false
 	options.OnRestart = func(raw json.RawMessage) error {
+		var payload jobconfig.RestartPayload
+		if len(raw) > 0 && json.Unmarshal(raw, &payload) == nil && payload.Version != 0 {
+			if payload.Version != 1 {
+				return fmt.Errorf("unsupported job config restart payload version %d", payload.Version)
+			}
+			if err := payload.Config.Validate(); err != nil {
+				return err
+			}
+			raw = payload.Patch
+		}
 		fresh, e := original.CloneForRestart()
 		if e != nil {
 			return e
 		}
 		if e = fresh.ApplyRestartPayload(raw); e != nil {
 			return e
+		}
+		if !configApplied && len(payload.Config) > 0 {
+			ctx.JobConfig.Apply(jobconfig.Change{Set: payload.Config})
+			configApplied = true
 		}
 		entry = fresh
 		return nil

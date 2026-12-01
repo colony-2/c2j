@@ -107,7 +107,7 @@ state:
                   GOTOOLCHAIN: local
                   GOFLAGS: -mod=readonly
                   GOWORK: 'off'
-                  TEST_GO_TIMEOUT: 30m
+                  TEST_GO_TIMEOUT: 45m
                   C2J_TEST_REAL_PNPM: "1"
                   OUTBOX: "${{ context.environment.op.outbox }}"
                   VERIFY_CLEANUP: &verify_cleanup |
@@ -434,6 +434,7 @@ state:
                             # Keep helper and inspection first; probe task/lease transitions and prompt cancellation.
                             go test -mod=readonly -race -count=1 -v -timeout=10m ./cmd/c2j/internal/cmd ./cmd/c2j/internal/runjob ./pkg/task ./pkg/executionruntime ./pkg/worker/ops ./pkg/ops/extensions -run '^TestHealth|^TestPrompt'
                             go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipe ./pkg/task ./pkg/jobdbschema ./pkg/starter ./pkg/worker/compiler -run '^TestRecipeStatus'
+                            go test -mod=readonly -race -count=1 -v -timeout=5m ./pkg/jobconfig ./pkg/worker/compiler ./cmd/c2j/internal/cmd -run '^TestJobConfig'
                             # Workspace preparation must retain spawn causes and failed Git diagnostics.
                             go test -mod=readonly -count=1 -v -timeout=5m ./pkg/git/common -run '^TestResourceRetryValidation'
                             # Race-check durable backoff, process-tree cleanup and real Git child-fork failure.

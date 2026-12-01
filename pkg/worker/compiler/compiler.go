@@ -16,6 +16,7 @@ import (
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/git/gitstate"
 	"github.com/colony-2/c2j/pkg/input/formdefaults"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobcontext"
 	"github.com/colony-2/c2j/pkg/jobsemantics"
 	"github.com/colony-2/c2j/pkg/objects"
@@ -102,6 +103,9 @@ func ExecuteRecipeWithExecutor(exec RecipeExecutor, ctx workflow.Context, r reci
 }
 
 func (d DefaultRecipeExecutor) ExecuteRecipe(ctx workflow.Context, r recipe.Recipe, rawRecipeInputs map[string]interface{}, execCtx contextual.JobContext, commitContext contextual.GitCommitContext, opts ...ExecutionOptions) (map[string]interface{}, []jobdb.Artifact, error) {
+	if ctx.JobConfig == nil {
+		ctx.JobConfig = new(jobconfig.State)
+	}
 	if err := jobsemantics.Validate(execCtx.JobSemanticsVersion); err != nil {
 		return nil, nil, err
 	}
@@ -445,6 +449,10 @@ func (d DefaultRecipeExecutor) executeOpBody(ctx workflow.Context, parentResolut
 
 // executeOperation executes a single operation node attempt.
 func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentResolutionContext *template.ResolutionContext, metadata recipe.NodeMetadata, op string) error {
+	configWrite := op == jobconfig.OpType && metadata.Perms != nil && metadata.Perms.JobConfigSet
+	if op == jobconfig.OpType && !configWrite {
+		return fmt.Errorf("%s requires perms.job_config_set on this node: %w", op, jobdb.ErrLeasePermissionDenied)
+	}
 	if ctx.ConstBranch && parallelDisallowedOp(op) {
 		return fmt.Errorf("operation %q requires Git writes outside a parallel branch workspace", op)
 	}
@@ -726,6 +734,7 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 					preparation.Scopes = append(preparation.Scopes, scope)
 				}
 				invocation := workerops.ActivityInvocationRequest{
+					JobConfigWrite:      configWrite,
 					JobSemanticsVersion: resCtx.TaskExecutionContext().JobSemanticsVersion,
 					GitProfile:          resCtx.GitProfile,
 					Preparation:         preparation,
@@ -734,6 +743,9 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 					GitTaskContext:      *gitstate.NewGlobalGitTaskContext(resCtx.TaskExecutionContext()),
 					ArtifactKeys:        invocationKeys,
 					Artifacts:           resolvedArtifacts,
+				}
+				if extensionRequest != nil || configuration.Contains(input) {
+					invocation.JobConfig = ctx.JobConfig.Snapshot()
 				}
 				p := resCtx.Permissions
 				invocation.Permissions = &p
@@ -783,6 +795,16 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 			case coretask.OutputKindActivityInvocationOutput:
 				if ws := resCtx.TaskExecutionContext().Workspace; ws != nil && ws.ScopeID != "" && resCtx.Options.Mode != template.ModeValidate && decoded.Activity.WorkspaceScopeID != ws.ScopeID {
 					return fmt.Errorf("activity result belongs to workspace %q, expected %q", decoded.Activity.WorkspaceScopeID, ws.ScopeID)
+				}
+				if configWrite && resCtx.Options.Mode != template.ModeValidate {
+					if decoded.Activity.Continuation != nil || decoded.Activity.NextTask != "" || len(decoded.Activity.FailureAttrs) > 0 {
+						return fmt.Errorf("invalid job_config_set terminal outcome")
+					}
+					change, err := configChangeFromOutcome(outputData)
+					if err != nil {
+						return err
+					}
+					ctx.JobConfig.Apply(change)
 				}
 				if marker := decoded.Activity.Continuation; marker != nil {
 					if extensionRequest == nil || decoded.Activity.NextTask != "" || len(decoded.Activity.OpOutput) != 0 || len(decoded.Activity.ArtifactRefs) != 0 || continuationCount == ^uint64(0) {

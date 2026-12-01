@@ -13,6 +13,7 @@ import (
 	"github.com/colony-2/c2j/cmd/c2j/internal/swfruntime"
 	"github.com/colony-2/c2j/pkg/childbroker"
 	"github.com/colony-2/c2j/pkg/executioncatalog"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobcontext"
 	"github.com/colony-2/c2j/pkg/jobref"
 	"github.com/colony-2/c2j/pkg/jobrestart"
@@ -94,7 +95,7 @@ func openRestart(ctx context.Context, uri string) (jobrestart.API, func(), strin
 }
 func newRestartCmd() *cobra.Command { return newRestartCommand(openRestart) }
 func newRestartCommand(open restartOpener) *cobra.Command {
-	var uri, scope, id, patchFile string
+	var uri, scope, id, patchFile, configJSON string
 	var chapter int64
 	command := &cobra.Command{Use: "restart JOB", Short: "Restart from a recorded scope, creating an independent job", Long: restartHelp, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		selector, err := restartSelector(cmd, scope, chapter)
@@ -112,6 +113,13 @@ func newRestartCommand(open restartOpener) *cobra.Command {
 				return err
 			}
 		}
+		var config jobconfig.Values
+		if cmd.Flags().Changed("config-json") {
+			config, err = jobconfig.Parse(configJSON)
+			if err != nil {
+				return err
+			}
+		}
 		api, close, current, err := open(cmd.Context(), uri)
 		if err != nil {
 			return err
@@ -121,7 +129,7 @@ func newRestartCommand(open restartOpener) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		result, err := api.Restart(cmd.Context(), jobrestart.Request{Operation: "submit", JobID: job, Selector: selector, Patch: patch, RequestID: id})
+		result, err := api.Restart(cmd.Context(), jobrestart.Request{Operation: "submit", JobID: job, Selector: selector, Patch: patch, Config: config, RequestID: id})
 		if err != nil {
 			return err
 		}
@@ -134,6 +142,7 @@ func newRestartCommand(open restartOpener) *cobra.Command {
 	addRestartSelector(command, &scope, &chapter)
 	command.Flags().StringVar(&id, "request-id", "", "Stable request ID; reuse only for the same restart payload")
 	command.Flags().StringVar(&patchFile, "patch-file", "", "RFC 6902 JSON Patch operation-array file")
+	command.Flags().StringVar(&configJSON, "config-json", "", "Inline JSON object overriding job config at a logical recipe boundary")
 	_ = command.MarkFlagRequired("request-id")
 	return command
 }

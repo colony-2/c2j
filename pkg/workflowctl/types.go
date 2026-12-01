@@ -7,6 +7,7 @@ import (
 	recipeartifacts "github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/execution"
+	"github.com/colony-2/c2j/pkg/jobconfig"
 	"github.com/colony-2/c2j/pkg/jobcontext"
 	"github.com/colony-2/c2j/pkg/jobref"
 	"github.com/colony-2/jobdb/pkg/jobdb"
@@ -61,6 +62,7 @@ type StartJob struct {
 	TenantId     string                 `json:"tenantId"`
 	JobID        string                 `json:"job_id,omitempty"`
 	RecipeName   string                 `json:"recipe"`
+	Config       jobconfig.Values       `json:"config,omitempty"`
 	Inputs       map[string]interface{} `json:"inputs,omitempty"`
 	Artifacts    []jobdb.Artifact       `json:"-"`
 	ArtifactRefs []recipeartifacts.Ref  `json:"artifact_refs,omitempty"`
