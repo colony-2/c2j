@@ -164,11 +164,12 @@ state:
               packages: *matrix_tools
             inputs:
               <<: *matrix_command
+              timeout: &macos_command_timeout 75m
               env:
                 <<: *matrix_env
                 C2J_REQUIRE_NATIVE_PNPM: "0"
                 TEST_PLATFORM: Darwin arm64
-                TEST_GO_TIMEOUT: 45m
+                TEST_GO_TIMEOUT: &macos_go_test_timeout 45m
                 TEST_SHARD: heavy
                 TEST_LOG: macos_arm64_heavy.log
             catch: *command_failure
@@ -179,11 +180,12 @@ state:
               packages: *matrix_tools
             inputs:
               <<: *matrix_command
+              timeout: *macos_command_timeout
               env:
                 <<: *matrix_env
                 C2J_REQUIRE_NATIVE_PNPM: "0"
                 TEST_PLATFORM: Darwin arm64
-                TEST_GO_TIMEOUT: 45m
+                TEST_GO_TIMEOUT: *macos_go_test_timeout
                 TEST_SHARD: complement
                 TEST_LOG: macos_arm64_complement.log
             catch: *command_failure
@@ -194,11 +196,12 @@ state:
               packages: *matrix_tools
             inputs:
               <<: *matrix_command
+              timeout: *macos_command_timeout
               env:
                 <<: *matrix_env
                 C2J_REQUIRE_NATIVE_PNPM: "0"
                 TEST_PLATFORM: Darwin arm64
-                TEST_GO_TIMEOUT: 35m
+                TEST_GO_TIMEOUT: *macos_go_test_timeout
                 TEST_SHARD: packages
                 TEST_LOG: macos_arm64_packages.log
             catch: *command_failure

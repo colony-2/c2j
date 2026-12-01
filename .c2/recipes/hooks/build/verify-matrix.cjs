@@ -61,7 +61,7 @@ function plan(shard, inventory, registered = []) {
 }
 
 function goTestArgs({ flags, packages }, timeout) {
-  if (!['30m', '35m', '45m'].includes(timeout)) throw new Error(`Invalid Go test package timeout: ${timeout}`);
+  if (!['30m', '45m'].includes(timeout)) throw new Error(`Invalid Go test package timeout: ${timeout}`);
   return ['test', '-count=1', '-json', '-tags=integration', '-p', '2', `-timeout=${timeout}`, ...flags, ...packages];
 }
 

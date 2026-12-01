@@ -48,30 +48,32 @@ func checkJobSyntax(n *yaml.Node, version int, kind jobSyntax) error {
 	if n.Kind == yaml.ScalarNode && strings.Contains(n.Value, "{{") && jobsemantics.CheckTemplate(n.Value) != nil {
 		return fmt.Errorf("retired live goal context at line %d (job_semantics_version %d); use exact job identity", n.Line, version)
 	}
-	if n.Kind == yaml.MappingNode {
+	if kind == syntaxNode && n.Kind == yaml.MappingNode {
 		var op string
-		var inputs map[string]any
+		var opInputs *yaml.Node
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			switch n.Content[i].Value {
 			case "child_group":
-				if kind == syntaxNode {
-					var group map[string]any
-					if err := n.Content[i+1].Decode(&group); err != nil {
-						return err
-					}
-					if err := jobsemantics.CheckOperation(version, "recipe.child_group.run_and_get_result", group, false); err != nil {
-						return fmt.Errorf("line %d: %w", n.Line, err)
-					}
+				var group map[string]any
+				if err := n.Content[i+1].Decode(&group); err != nil {
+					return err
+				}
+				if err := jobsemantics.CheckOperation(version, "recipe.child_group.run_and_get_result", group, false); err != nil {
+					return fmt.Errorf("line %d: %w", n.Line, err)
 				}
 			case "op":
 				op = n.Content[i+1].Value
 			case "inputs":
-				if err := n.Content[i+1].Decode(&inputs); err != nil {
+				opInputs = n.Content[i+1]
+			}
+		}
+		if op != "" {
+			var inputs map[string]any
+			if opInputs != nil {
+				if err := opInputs.Decode(&inputs); err != nil {
 					return err
 				}
 			}
-		}
-		if kind == syntaxNode && op != "" {
 			if err := jobsemantics.CheckOperation(version, op, inputs, false); err != nil {
 				return fmt.Errorf("line %d: %w", n.Line, err)
 			}

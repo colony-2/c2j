@@ -46,7 +46,7 @@ test('Go invocation keeps integration flags and applies the selected package tim
   assert.deepEqual(goTestArgs(plan('all', packages), '30m'), [...common, '-timeout=30m', ...packages]);
   for (const shard of ['heavy', 'complement', 'packages']) {
     const selection = plan(shard, packages, registered);
-    assert.deepEqual(goTestArgs(selection, '35m'), [...common, '-timeout=35m', ...selection.flags, ...selection.packages]);
+    assert.deepEqual(goTestArgs(selection, '45m'), [...common, '-timeout=45m', ...selection.flags, ...selection.packages]);
   }
   assert.throws(() => goTestArgs(plan('all', packages)), /Invalid Go test package timeout/);
 });
