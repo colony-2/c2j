@@ -1,0 +1,24 @@
+{
+  "Key": {
+    "tenantId": "git-tests",
+    "jobId": "C23MoaCrWcWCHKpy4NZHJm4LrNBW8"
+  },
+  "Repo": "example.test/fixture-e6599288f253bc2eeb83bebf9774773645753148b7ca460f399b9679bddd8f8f",
+  "Wait": {
+    "jobKey": {
+      "tenantId": "git-tests",
+      "jobId": "C23MoaCrWcWCHKpy4NZHJm4LrNBW8"
+    },
+    "waitId": "task-join-a7e613bd6aea4e0b8b3d58e9b4fd5acd8eab32bb168894ad43c09658afe26c4e",
+    "state": "PENDING",
+    "dependencies": [
+      {
+        "target": {
+          "jobId": "VTvxT8KCHSnHLAIph4uOLHCBmTa"
+        },
+        "condition": "complete",
+        "state": "PENDING"
+      }
+    ]
+  }
+}

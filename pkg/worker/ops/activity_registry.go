@@ -198,7 +198,7 @@ func Register(r *ActivityRegistry, activity ops.RegisterableOp) error {
 	metadata := activity.GetMetadata()
 
 	chain := activity.TaskChain()
-	for i, step := range chain {
+	for i, step := range ops.ExecutionSteps(chain) {
 		if step.Name == "" {
 			return fmt.Errorf("step %d for op %s must have a name", i, metadata.Type)
 		}

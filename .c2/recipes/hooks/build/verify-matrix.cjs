@@ -6,6 +6,7 @@ const { once } = require('node:events');
 
 const compiler = 'github.com/colony-2/c2j/pkg/worker/compiler';
 const recipe = 'github.com/colony-2/c2j/pkg/ops/recipe';
+const recipejob = 'github.com/colony-2/c2j/pkg/recipejob';
 const heavy = [
   'TestExtensionWaitCompilerBeyond64',
   'TestExtensionWaitCompilerReadiness',
@@ -15,8 +16,21 @@ const heavy = [
   'TestWorkspaceExplicitChildrenRestoreSnapshotWithoutAdoptingChildChanges',
 ];
 const required = new Map([
-  [recipe, ['TestChildInheritsScopedSnapshotAndKeepsIndependentLineage', 'TestChildLaunchRejectsMissingInheritedSnapshot']],
-  [compiler, ['TestWorkspaceExactRevisionHookLaunchesChildrenWithoutSnapshot', 'TestWorkspaceExplicitChildrenRestoreSnapshotWithoutAdoptingChildChanges']],
+  [recipe, [
+    'TestChildInheritsScopedSnapshotAndKeepsIndependentLineage',
+    'TestChildLaunchRejectsMissingInheritedSnapshot',
+    'TestSupersessionLimitAndRepeatedIDs',
+  ]],
+  [compiler, [
+    'TestWorkspaceExactRevisionHookLaunchesChildrenWithoutSnapshot',
+    'TestWorkspaceExplicitChildrenRestoreSnapshotWithoutAdoptingChildChanges',
+    'TestPreSupersessionWaitResumesOnSameRegistration',
+    'TestSupersessionRunAndGetDownstreamResult',
+    'TestSupersessionManyOrderedHandoffsSurviveReplay',
+    'TestSupersessionWaitingChildGroup',
+    'TestSupersessionReplayRetainsRecordedOutput',
+  ]],
+  [recipejob, ['TestSupersededProjectionAndExactPrecedence']],
 ]);
 
 function go(...args) {
@@ -24,7 +38,7 @@ function go(...args) {
 }
 
 function plan(shard, inventory, registered = []) {
-  if (!inventory.includes(compiler) || !inventory.includes(recipe) || inventory.some(name => !name) || new Set(inventory).size !== inventory.length) {
+  if ([...required.keys()].some(pkg => !inventory.includes(pkg)) || inventory.some(name => !name) || new Set(inventory).size !== inventory.length) {
     throw new Error('Invalid package inventory');
   }
   switch (shard) {
@@ -34,6 +48,7 @@ function plan(shard, inventory, registered = []) {
     case 'heavy':
     case 'complement': {
       for (const name of heavy) if (!registered.includes(name)) throw new Error(`Missing explicit compiler test: ${name}`);
+      for (const name of required.get(compiler)) if (!registered.includes(name)) throw new Error(`Missing required compiler test: ${name}`);
       const pattern = `^(${heavy.join('|')})$`;
       return {
         packages: [compiler],
@@ -43,6 +58,11 @@ function plan(shard, inventory, registered = []) {
     }
     default: throw new Error(`Unknown matrix shard: ${shard}`);
   }
+}
+
+function goTestArgs({ flags, packages }, timeout) {
+  if (timeout !== '30m' && timeout !== '35m') throw new Error(`Invalid Go test package timeout: ${timeout}`);
+  return ['test', '-count=1', '-json', '-tags=integration', '-p', '2', `-timeout=${timeout}`, ...flags, ...packages];
 }
 
 function verifier({ packages, tests }) {
@@ -85,7 +105,7 @@ function verifier({ packages, tests }) {
       for (const name of expectedTests ?? []) if (!finished.has(`${compiler}/${name}`)) throw new Error(`Missing compiler test: ${name}`);
       for (const name of witnesses) {
         if (finished.get(name) !== 'pass' || [...finished].some(([test, action]) => test.startsWith(`${name}/`) && action !== 'pass')) {
-          throw new Error(`Child workspace acceptance missing, skipped or failed: ${name}`);
+          throw new Error(`Required acceptance test missing, skipped or failed: ${name}`);
         }
       }
     },
@@ -100,7 +120,10 @@ async function main() {
   const selection = plan(shard, inventory, registered);
   console.log(`Verify inventory: ${JSON.stringify({ inventory, registered, ...selection })}`);
   const validation = verifier(selection);
-  const child = spawn('go', ['test', '-count=1', '-json', '-tags=integration', '-p', '2', '-timeout=30m', ...selection.flags, ...selection.packages], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const timeout = process.env.TEST_GO_TIMEOUT;
+  const args = goTestArgs(selection, timeout);
+  console.log(`Go test package timeout: ${timeout}`);
+  const child = spawn('go', args, { stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = once(child, 'close');
   let invalid;
   for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
@@ -119,4 +142,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { compiler, recipe, heavy, plan, verifier };
+module.exports = { compiler, recipe, recipejob, heavy, plan, goTestArgs, verifier };

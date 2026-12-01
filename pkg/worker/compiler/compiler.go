@@ -21,6 +21,7 @@ import (
 	"github.com/colony-2/c2j/pkg/objects"
 	"github.com/colony-2/c2j/pkg/ops"
 	extops "github.com/colony-2/c2j/pkg/ops/extensions"
+	recipeops "github.com/colony-2/c2j/pkg/ops/recipe"
 	"github.com/colony-2/c2j/pkg/permissions"
 	"github.com/colony-2/c2j/pkg/recipe"
 	"github.com/colony-2/c2j/pkg/secrets"
@@ -585,7 +586,9 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 	var stepJobs jobcontext.StartedJobsContext
 	var continuation *workerops.ActivityInvocationRequest
 	var continuationCount uint64
-	for i := 0; i < 64; i++ { // guard against accidental loops
+	executionSteps := ops.ExecutionSteps(chain)
+	ordinarySteps := 0
+	for i := 0; ; i++ {
 		done := false
 		{
 
@@ -654,7 +657,7 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 						return nil, e
 					}
 				} else {
-					for _, step := range chain {
+					for _, step := range executionSteps {
 						if taskType == taskPrefix+":"+step.Name {
 							var err error
 							normalized, err = NormalizeOpInput(step.InputType, input)
@@ -812,11 +815,18 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 						return err
 					}
 				}
+				handoff, err := recipeops.ValidateReplacementRoute(op, taskType, decoded.Activity.NextTask, stepInput, decoded.Activity.OpOutput)
+				if err != nil {
+					return err
+				}
 				stepInput = decoded.Activity.OpOutput
-				for _, step := range chain {
-					if taskType == taskPrefix+":"+step.Name {
-						stepInput = normalizeOpOutput(step.OutputType, stepInput)
-						break
+				if !handoff {
+					ordinarySteps++
+					for _, step := range executionSteps {
+						if taskType == taskPrefix+":"+step.Name {
+							stepInput = normalizeOpOutput(step.OutputType, stepInput)
+							break
+						}
 					}
 				}
 				if taskPrefix == "input" && i == 0 && decoded.Activity.NextTask != "" {
@@ -848,6 +858,9 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 		}
 		if done {
 			break
+		}
+		if ordinarySteps >= 64 {
+			return fmt.Errorf("op %s exceeded the 64-step limit", op)
 		}
 	}
 	if taskPrefix == "input" {

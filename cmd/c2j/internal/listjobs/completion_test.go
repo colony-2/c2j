@@ -30,6 +30,9 @@ func TestCompletionFieldsInOrdinaryAndChildCLIJSON(t *testing.T) {
 				status = jobdb.JobStatusCancelled
 			}
 			rt := &parityRuntime{requests: make(chan jobdb.ListJobsRequest, 2), job: jobdb.JobSummary{GoalID: "goal", OtherGoalIDs: []string{}, JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "child"}, JobType: "recipe", Status: status, CompletionStatus: completion, CompletionDetail: detail, ParentJobID: "parent", Metadata: json.RawMessage(`{"recipe":"not-installed","repo":"https://github.com/acme/app.git"}`)}}
+			if completion == "cancelled" {
+				rt.job.Superseded = "replacement-not-in-cli-json"
+			}
 			server := httptest.NewServer(celltest.Handler(remote.NewConsumerServer(rt)))
 			defer server.Close()
 			root := t.TempDir()
@@ -47,6 +50,8 @@ func TestCompletionFieldsInOrdinaryAndChildCLIJSON(t *testing.T) {
 				require.Equal(t, "opaque-token", page.Next)
 				got := page.Jobs[0]
 				require.Equal(t, string(status), got["status"])
+				require.NotContains(t, got, "superseded")
+				require.NotContains(t, out.String(), "replacement-not-in-cli-json")
 				if completion == "" {
 					require.NotContains(t, got, "completion_status")
 				} else {

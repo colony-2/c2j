@@ -47,12 +47,15 @@ func TestPnpmVerifyHook(t *testing.T) {
 		require.Equal(t, packages, meta.ExecutionNeeds.Packages)
 		node := branch.NodeImpl.(*recipe.NodeOp)
 		require.Equal(t, "60m", node.Inputs["timeout"])
+		require.Contains(t, node.Inputs["run"], "node .c2/recipes/hooks/build/verify-matrix.cjs")
 		env := node.Inputs["env"].(map[string]any)
 		require.Equal(t, "1", env["C2J_TEST_REAL_PNPM"])
 		if expected[name] == "macos*arm64" {
 			require.Equal(t, "0", env["C2J_REQUIRE_NATIVE_PNPM"])
+			require.Equal(t, "35m", env["TEST_GO_TIMEOUT"], name)
 		} else {
 			require.Equal(t, "1", env["C2J_REQUIRE_NATIVE_PNPM"])
+			require.Equal(t, "30m", env["TEST_GO_TIMEOUT"], name)
 		}
 		delete(expected, name)
 	}

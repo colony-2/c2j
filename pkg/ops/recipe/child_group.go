@@ -262,25 +262,19 @@ func startChildGroup(deps ops.OpDependencies, ctx context.Context, input ChildGr
 }
 
 func awaitChildGroup(deps ops.OpDependencies, ctx context.Context, state ChildGroupStepState) (ChildGroupStepState, error) {
-	for i := range state.Children {
-		child := &state.Children[i]
+	wait := replacementWait{Group: &state}
+	for index, child := range state.Children {
 		if child.Status != "started" {
 			continue
 		}
-		binding, err := awaitChild(deps, ctx, StartedJob{JobID: child.JobID, GoalID: child.GoalID, Wait: child.Wait}, false)
-		if err != nil {
-			if binding.State == jobdb.DependencyFailed || errors.Is(err, jobdb.ErrJobFailed) || errors.Is(err, jobdb.ErrJobCancelled) {
-				child.Result = ResultSource{Job: child.JobID}
-				child.Status = "failed"
-				child.Error = err.Error()
-				continue
-			}
+		if err := wait.addSlot(deps, index, StartedJob{JobID: child.JobID, GoalID: child.GoalID, Wait: child.Wait}, false); err != nil {
 			return state, err
 		}
-		child.Result = ResultSource{Job: binding.SatisfiedByJobID}
 	}
-
-	return state, nil
+	if err := wait.run(deps, ctx, true); err != nil {
+		return state, err
+	}
+	return wait.finishedGroup(), nil
 }
 
 func collectChildGroup(deps ops.OpDependencies, ctx context.Context, state ChildGroupStepState) (ChildGroupOutput, error) {

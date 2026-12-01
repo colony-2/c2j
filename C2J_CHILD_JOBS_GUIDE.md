@@ -342,10 +342,10 @@ A consumer that wants to include unmarked children can use
 ## 7. Waiting, results, and native recipe children
 
 Parentage and waiting are separate. To wait for a known child job, use a
-`recipe.await_result` node with `inputs.job_id` set to that child's ID. It
+`recipe.await_result` node with `inputs.target.job` set to that child's ID. It
 suspends the parent as needed and returns a wrapper whose `outputs` field
 contains the child's recipe outputs. A failed or cancelled child causes the
-normal await path to fail.
+normal await path to fail unless the cancelled job has a visible replacement.
 
 Use `recipe.await_result_soft` when failure or cancellation should be data:
 
@@ -376,6 +376,19 @@ nested CLI or manually supplied environment variables:
 | `recipes.run_and_wait` | Start children and wait. |
 | `child_group` | Structured fan-out with keyed children and aggregation. |
 | `recipe.get_result` | Retrieve an already-finished recipe's output. |
+
+When JobDB reports that a cancelled job was superseded, these waiting ops
+follow the replacement with the original wait condition. c2j records the
+handoff in execution history before waiting again. A chain can follow up to
+ten links; an eleventh fails the wait and reports the IDs already visited.
+For a batch waiting only for completion, the original waits resolve in order
+before c2j waits again on just the unresolved replacements.
+
+Launch IDs and group keys continue to identify the original children.
+`result.job` identifies the job that supplied the result; for a terminal soft
+wait, `job_id` also identifies that job. `recipe.get_result` and soft waits with
+`return_when: current_status` still inspect the exact job requested. A cancelled
+job without a visible replacement keeps its ordinary outcome.
 
 These launches also use lease-scoped child submission in normal worker
 execution and participate in the same child listing. Native child starts have

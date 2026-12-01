@@ -60,7 +60,19 @@ type TaskStep struct {
 	OutputType     reflect.Type
 	DisallowAsTask bool
 	NextStepTask   string
+	FollowUp       *TaskStep
+	RoutedInput    bool
 	Invoke         func(deps OpDependencies, ctx context.Context, resolvedInput map[string]interface{}) (map[string]interface{}, error)
+}
+
+func ExecutionSteps(chain []TaskStep) []TaskStep {
+	steps := append([]TaskStep(nil), chain...)
+	for _, step := range chain {
+		if step.FollowUp != nil {
+			steps = append(steps, *step.FollowUp)
+		}
+	}
+	return steps
 }
 
 // Step is an internal interface used by the builder.

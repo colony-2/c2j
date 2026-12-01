@@ -144,27 +144,37 @@ func GetOps() []ops.RegisterableOp {
 
 	list = append(list, getChildGroupOps()...)
 
-	return list
+	return withReplacementSteps(list)
 }
 
 func waitAndNoResult(deps ops.OpDependencies, ctx context.Context, input StartedJobs) (StartedJobs, error) {
-	for i, item := range input.Items {
-		binding, err := awaitChild(deps, ctx, item, false)
-		if err != nil {
+	state := replacementWait{Jobs: &input, Batch: true}
+	for index, item := range input.Items {
+		if err := state.addSlot(deps, index, item, false); err != nil {
 			return input, err
 		}
-		input.Items[i].Result = &ResultSource{Job: binding.SatisfiedByJobID}
+		state.Batch = state.Batch && state.Slots[index].Condition == jobdb.JobPrereqComplete
 	}
-	return input, nil
+	if err := state.run(deps, ctx, true); err != nil {
+		return input, err
+	}
+	return state.finishedJobs(), nil
 }
 
 func waitAndGetRecipeOutput(deps ops.OpDependencies, ctx context.Context, input StartedJob) (SingleRecipeOutput, error) {
-	binding, err := awaitChild(deps, ctx, input, true)
-	if err != nil {
+	state := replacementWait{}
+	if err := state.addSlot(deps, 0, input, true); err != nil {
 		return SingleRecipeOutput{}, err
 	}
-	result, err := getRecipeOutput(deps, ctx, StartedJob{JobID: binding.SatisfiedByJobID})
-	result.Result = ResultSource{Job: binding.SatisfiedByJobID}
+	if err := state.run(deps, ctx, true); err != nil {
+		return SingleRecipeOutput{}, err
+	}
+	return collectWaitedResult(deps, ctx, state.Slots[0].Result)
+}
+
+func collectWaitedResult(deps ops.OpDependencies, ctx context.Context, id string) (SingleRecipeOutput, error) {
+	result, err := getRecipeOutput(deps, ctx, StartedJob{JobID: id})
+	result.Result = ResultSource{Job: id}
 	return result, err
 }
 

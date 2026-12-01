@@ -48,7 +48,16 @@ type dependencyAwaiter interface {
 }
 
 func awaitChild(deps ops.OpDependencies, ctx context.Context, in StartedJob, result bool) (jobdb.DependencyResolution, error) {
-	var zero jobdb.DependencyResolution
+	dependency, err := childDependency(deps, in, result)
+	if err != nil {
+		return jobdb.DependencyResolution{}, err
+	}
+	binding, err := awaitOne(deps, dependency)
+	return binding, resultWaitError(deps, ctx, dependency.Target.JobID, result, binding, err)
+}
+
+func childDependency(deps ops.OpDependencies, in StartedJob, result bool) (jobdb.Dependency, error) {
+	var zero jobdb.Dependency
 	if deps == nil || deps.JobTool() == nil {
 		return zero, fmt.Errorf("wait requires job tool")
 	}
@@ -70,6 +79,11 @@ func awaitChild(deps ops.OpDependencies, ctx context.Context, in StartedJob, res
 	if err := jobdb.ValidateDependencies([]jobdb.Dependency{dependency}); err != nil {
 		return zero, err
 	}
+	return dependency, nil
+}
+
+func awaitOne(deps ops.OpDependencies, dependency jobdb.Dependency) (jobdb.DependencyResolution, error) {
+	var zero jobdb.DependencyResolution
 	waiter, ok := deps.JobTool().(dependencyAwaiter)
 	if !ok {
 		return zero, fmt.Errorf("structured dependency waits unavailable")
@@ -77,20 +91,24 @@ func awaitChild(deps ops.OpDependencies, ctx context.Context, in StartedJob, res
 	bindings, err := waiter.AwaitDependencies(dependency)
 	if err != nil {
 		if len(bindings) == 1 {
-			if result && bindings[0].State == jobdb.DependencyFailed && deps.WorkflowControl() != nil {
-				_, resultErr := deps.WorkflowControl().JobResult(ctx, jobdb.JobKey{TenantId: deps.JobTool().GetJobKey().TenantId, JobId: target.JobID})
-				if resultErr != nil {
-					return bindings[0], resultErr
-				}
-			}
 			return bindings[0], err
 		}
 		return zero, err
 	}
-	if len(bindings) != 1 || bindings[0].SatisfiedByJobID == "" || bindings[0].Target != target {
+	if len(bindings) != 1 || bindings[0].SatisfiedByJobID == "" || bindings[0].Target != dependency.Target {
 		return zero, fmt.Errorf("missing dependency binding")
 	}
 	return bindings[0], nil
+}
+
+func resultWaitError(deps ops.OpDependencies, ctx context.Context, id string, result bool, binding jobdb.DependencyResolution, err error) error {
+	if err != nil && result && binding.State == jobdb.DependencyFailed && deps.WorkflowControl() != nil {
+		_, resultErr := deps.WorkflowControl().JobResult(ctx, jobdb.JobKey{TenantId: deps.JobTool().GetJobKey().TenantId, JobId: id})
+		if resultErr != nil {
+			return resultErr
+		}
+	}
+	return err
 }
 
 func (p WaitPolicy) forSubmission(grouped, result bool) (WaitPolicy, error) {

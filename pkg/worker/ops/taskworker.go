@@ -140,8 +140,10 @@ func (t *taskWorker) RunTask(local context.Context, ctx jobworkflow.TaskContext,
 	if selector != "" {
 		updateActivity(extops.DisplaySelector(selector))
 	}
-	if err := jobsemantics.CheckOperation(air.JobSemanticsVersion, t.reg.Metadata.Type, air.Input, true); err != nil {
-		return nil, err
+	if !t.reg.Step.RoutedInput {
+		if err := jobsemantics.CheckOperation(air.JobSemanticsVersion, t.reg.Metadata.Type, air.Input, true); err != nil {
+			return nil, err
+		}
 	}
 	local = jobsemantics.WithVersion(local, air.JobSemanticsVersion)
 	prepStart := time.Now()

@@ -93,6 +93,7 @@ type RecipeJob struct {
 	ClientPayloadRevision int64              `json:"client_payload_revision"`
 	TenantID              string             `json:"tenant_id"`
 	JobID                 string             `json:"job_id"`
+	Superseded            string             `json:"-"`
 	Status                jobdb.JobStatus    `json:"status"`
 	Store                 jobdb.JobStore     `json:"store"`
 	JobType               string             `json:"job_type"`
@@ -361,6 +362,7 @@ func GetRecipeJob(ctx context.Context, lister Lister, req GetRecipeJobRequest) (
 		return RecipeJob{}, err
 	}
 	job.Status = info.Status
+	job.Superseded = info.Superseded
 	labels := joblabel.FromMetadata(info.ExtendedMetadata, info.ExtendedMetadataComplete)
 	job.Labels, job.LabelsProjection = labels.Labels, labels.Projection
 	job.LabelsComplete, job.LabelStates = labels.Complete, labels.States
@@ -408,6 +410,7 @@ func RecipeJobFromSummary(summary jobdb.JobSummary) (RecipeJob, bool, error) {
 		ClientPayloadRevision: summary.ClientPayloadRevision,
 		TenantID:              summary.JobKey.TenantId,
 		JobID:                 summary.JobKey.JobId,
+		Superseded:            summary.Superseded,
 		Status:                summary.Status,
 		Store:                 StoreForJob(summary),
 		JobType:               summary.JobType,

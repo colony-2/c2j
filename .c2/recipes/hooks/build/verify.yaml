@@ -107,6 +107,7 @@ state:
                   GOTOOLCHAIN: local
                   GOFLAGS: -mod=readonly
                   GOWORK: 'off'
+                  TEST_GO_TIMEOUT: 30m
                   C2J_TEST_REAL_PNPM: "1"
                   OUTBOX: "${{ context.environment.op.outbox }}"
                   VERIFY_CLEANUP: &verify_cleanup |
@@ -167,6 +168,7 @@ state:
                 <<: *matrix_env
                 C2J_REQUIRE_NATIVE_PNPM: "0"
                 TEST_PLATFORM: Darwin arm64
+                TEST_GO_TIMEOUT: 35m
                 TEST_SHARD: heavy
                 TEST_LOG: macos_arm64_heavy.log
             catch: *command_failure
@@ -181,6 +183,7 @@ state:
                 <<: *matrix_env
                 C2J_REQUIRE_NATIVE_PNPM: "0"
                 TEST_PLATFORM: Darwin arm64
+                TEST_GO_TIMEOUT: 35m
                 TEST_SHARD: complement
                 TEST_LOG: macos_arm64_complement.log
             catch: *command_failure
@@ -195,6 +198,7 @@ state:
                 <<: *matrix_env
                 C2J_REQUIRE_NATIVE_PNPM: "0"
                 TEST_PLATFORM: Darwin arm64
+                TEST_GO_TIMEOUT: 35m
                 TEST_SHARD: packages
                 TEST_LOG: macos_arm64_packages.log
             catch: *command_failure
@@ -490,8 +494,8 @@ state:
                               exit 1
                             fi
                             C2J_TIMED_EAGAIN_JOBDB=$(go list -mod=readonly -m github.com/colony-2/jobdb)
-                            if [ "$C2J_TIMED_EAGAIN_JOBDB" != 'github.com/colony-2/jobdb v0.0.99-0.20261128034740-f1491c13eb50' ]; then
-                              printf 'Timed EAGAIN acceptance requires the agreed JobDB revision f1491c13eb5092d2985882a0ee052829d030479d; the checkout resolves %s. The SQLite suite was not run.\n' \
+                            if [ "$C2J_TIMED_EAGAIN_JOBDB" != 'github.com/colony-2/jobdb v0.0.99-0.20261129203413-96420cb21738' ]; then
+                              printf 'Timed EAGAIN acceptance requires the agreed JobDB revision 96420cb21738e6702dca0b9d8afb622733a23a4e; the checkout resolves %s. The SQLite suite was not run.\n' \
                                 "$C2J_TIMED_EAGAIN_JOBDB" >&2
                               exit 1
                             fi
@@ -529,9 +533,9 @@ state:
                             const pkgActions = events.filter(e => e.Package === pkg && !e.Test && ['start', 'pass', 'fail', 'skip'].includes(e.Action)).map(e => e.Action);
                             if (pkgActions.join(',') !== 'start,pass') throw new Error('Timed EAGAIN acceptance needs package success');
                             const candidate = process.env.C2J_TIMED_EAGAIN_CANDIDATE;
-                            const jobdb = 'f1491c13eb5092d2985882a0ee052829d030479d';
+                            const jobdb = '96420cb21738e6702dca0b9d8afb622733a23a4e';
                             if (!/^[a-f0-9]{40}$/.test(candidate) ||
-                                process.env.C2J_TIMED_EAGAIN_JOBDB !== 'github.com/colony-2/jobdb v0.0.99-0.20261128034740-f1491c13eb50') {
+                                process.env.C2J_TIMED_EAGAIN_JOBDB !== 'github.com/colony-2/jobdb v0.0.99-0.20261129203413-96420cb21738') {
                               throw new Error('Timed EAGAIN acceptance needs the exact c2j candidate and approved JobDB');
                             }
                             const provenance = cases.filter(e => e.Test === suite && e.Action === 'output' && e.Output?.includes('timed-eagain provenance '));

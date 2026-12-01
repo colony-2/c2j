@@ -24,6 +24,10 @@ type SWFWorkflowControl struct {
 	PreferRuntimeRecipeResolution bool
 }
 
+func (s *SWFWorkflowControl) GetJob(ctx context.Context, key jobdb.JobKey) (jobdb.JobInfo, error) {
+	return s.Engine.GetJob(ctx, key)
+}
+
 func (s *SWFWorkflowControl) GetWaitingTask(ctx context.Context, jobKey jobdb.JobKey) (workflowctl.TaskHandle, error) {
 	return s.Engine.GetWaitingTask(ctx, jobKey)
 }

@@ -82,11 +82,19 @@ func awaitResultSoft(deps ops.OpDependencies, ctx context.Context, input AwaitRe
 	}
 
 	if returnWhen == returnWhenTerminal {
-		if err := awaitExactTerminal(deps, ctx, jobID); err != nil && !isSoftChildTerminalError(err) {
+		state := replacementWait{Soft: true}
+		if err := state.addSlot(deps, 0, StartedJob{JobID: jobID}, false); err != nil {
 			return ChildStatusOutput{}, err
 		}
+		if err := state.run(deps, ctx, true); err != nil {
+			return ChildStatusOutput{}, err
+		}
+		jobID = state.Slots[0].Result
 	}
+	return inspectExactResult(deps, ctx, jobID, returnWhen)
+}
 
+func inspectExactResult(deps ops.OpDependencies, ctx context.Context, jobID, returnWhen string) (ChildStatusOutput, error) {
 	key := jobdb.JobKey{TenantId: deps.JobTool().GetJobKey().TenantId, JobId: jobID}
 	if inspector, ok := deps.WorkflowControl().(workflowctl.JobInspector); ok {
 		inspection, err := inspector.InspectJob(ctx, key)
@@ -207,9 +215,4 @@ func formatInspectionTime(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339Nano)
-}
-
-func awaitExactTerminal(deps ops.OpDependencies, ctx context.Context, id string) error {
-	_, err := awaitChild(deps, ctx, StartedJob{JobID: id, Wait: WaitPolicy{On: "job", Condition: "complete"}}, false)
-	return err
 }
