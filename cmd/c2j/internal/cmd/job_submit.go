@@ -64,7 +64,6 @@ need another worker. A runner timeout leaves the durable submission pending.`,
 
 	flags := cmd.Flags()
 	opts.AddWaitFlags(flags)
-	flags.StringVar(&opts.GoalID, "goal", "", "Unsupported legacy goal selection; submit an independent job")
 	flags.StringVar(&opts.JobID, "job-id", "", "Explicit destination job ID")
 	flags.StringVar(&opts.RequestFile, "request-file", "", "Retain a resolved ordinary request before publication")
 	flags.StringVar(&opts.ReplayFile, "replay", "", "Replay a retained request unchanged after an ambiguous result")

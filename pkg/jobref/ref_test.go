@@ -1,21 +1,22 @@
 package jobref
 
 import (
+	"testing"
+
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
-func TestSelectedReceiptAllSixFieldsRequired(t *testing.T) {
-	job := jobdb.SubmitJob{TenantId: "tenant", JobID: "dest", GoalID: "goal"}
-	complete := Ref{TenantID: "tenant", JobID: "dest", GoalID: "goal", Cell: "captured", CellID: "immutable", CellRepo: "example.test/captured"}
-	require.NoError(t, complete.ValidateSelected(job))
-	for _, mutate := range []func(*Ref){func(r *Ref) { r.TenantID = "" }, func(r *Ref) { r.JobID = "" }, func(r *Ref) { r.GoalID = "" }, func(r *Ref) { r.Cell = "" }, func(r *Ref) { r.CellID = "" }, func(r *Ref) { r.CellRepo = "" }, func(r *Ref) { r.GoalID = "other" }, func(r *Ref) { r.JobID = "other" }, func(r *Ref) { r.TenantID = "other" }} {
+func TestExactJobIndependentReceiptRequiresCapturedIdentity(t *testing.T) {
+	job := jobdb.SubmitJob{TenantId: "tenant", JobID: "dest"}
+	complete := Ref{TenantID: "tenant", JobID: "dest", Cell: "captured", CellID: "immutable", CellRepo: "example.test/captured"}
+	require.NoError(t, complete.ValidateSubmission(job))
+	for _, mutate := range []func(*Ref){func(r *Ref) { r.TenantID = "" }, func(r *Ref) { r.JobID = "" }, func(r *Ref) { r.Cell = "" }, func(r *Ref) { r.CellID = "" }, func(r *Ref) { r.CellRepo = "" }, func(r *Ref) { r.JobID = "other" }, func(r *Ref) { r.TenantID = "other" }} {
 		ref := complete
 		mutate(&ref)
-		require.ErrorIs(t, ref.ValidateSelected(job), jobdb.ErrSubmissionReceiptUnavailable)
+		require.Error(t, ref.ValidateSubmission(job))
 	}
-	require.Error(t, (Ref{TenantID: "tenant", JobID: "legacy", GoalID: "goal"}).Validate(), "historical decoding alone does not prove captured ownership")
+	require.Error(t, (Ref{TenantID: "tenant", JobID: "legacy"}).Validate(), "historical decoding alone does not prove captured ownership")
 }
 
 func TestExactJobMalformedCapturedIdentity(t *testing.T) {

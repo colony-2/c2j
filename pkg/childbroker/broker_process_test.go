@@ -76,7 +76,7 @@ func TestBrokerSubmitFromC2JInWorkerEnvironment(t *testing.T) {
 	workspace := t.TempDir()
 	writeWorkerBrokerWorkspace(t, workspace)
 
-	current := jobcontext.Current{GoalID: "parent-goal",
+	current := jobcontext.Current{
 		TenantID:           "0",
 		JobID:              "parent-worker",
 		JobType:            starter.RecipeJobType,
@@ -146,7 +146,8 @@ func TestBrokerSubmitFromC2JInWorkerEnvironment(t *testing.T) {
 	}
 
 	started := broker.StartedJobs()
-	if len(started.GoalIDs) != 0 || started.Items[0].GoalID != "" {
+	startedJSON, err := json.Marshal(started)
+	if err != nil || strings.Contains(string(startedJSON), "goal_id") {
 		t.Fatalf("unexpected live goal metadata: %#v", started)
 	}
 	var meta starter.JobMetadata

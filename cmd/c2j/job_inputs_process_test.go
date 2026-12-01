@@ -89,7 +89,7 @@ func inputServer(t *testing.T, ctx context.Context, rt historybridge.Runtime, f 
 	ctx = jobinputs.WithFactory(ctx, func() (jobinputs.API, error) {
 		return historybridge.New(rt, f.Control, inputAuthority(), input.HistoryConfig{})
 	})
-	s, e := childbroker.Start(ctx, childbroker.Options{Current: jobcontext.Current{TenantID: inputhistorytest.Tenant, JobID: f.Job.JobId, GoalID: "fixture"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	s, e := childbroker.Start(ctx, childbroker.Options{Current: jobcontext.Current{TenantID: inputhistorytest.Tenant, JobID: f.Job.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, e)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	return s
@@ -125,7 +125,7 @@ func TestInputHistoryCLIProcessRetainedRecords(t *testing.T) {
 			env := s.Env()
 			env["C2J_JOBDB"] = ambient.URL
 			// Forged ambient identity never controls self or the helper tenant.
-			for k, v := range jobcontext.EnvForCurrent(jobcontext.Current{TenantID: "forged", JobID: "forged-job", GoalID: "forged"}) {
+			for k, v := range jobcontext.EnvForCurrent(jobcontext.Current{TenantID: "forged", JobID: "forged-job"}) {
 				env[k] = v
 			}
 			run := func(args ...string) ([]byte, []byte, int) { return inputProcess(t, binary, env, args...) }
@@ -513,7 +513,7 @@ func TestInputHistoryCLIProcessAuthorityBeforeCompletion(t *testing.T) {
 			}
 			server, e := childbroker.Start(jobinputs.WithFactory(ctx, func() (jobinputs.API, error) {
 				return historybridge.New(policy, f.Control, authority, input.HistoryConfig{})
-			}), childbroker.Options{Current: jobcontext.Current{TenantID: inputhistorytest.Tenant, JobID: f.Job.JobId, GoalID: "fixture"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+			}), childbroker.Options{Current: jobcontext.Current{TenantID: inputhistorytest.Tenant, JobID: f.Job.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 			require.NoError(t, e)
 			defer server.Close()
 			out, diag, code := inputProcess(t, binary, server.Env(), "list", "self", "--json")

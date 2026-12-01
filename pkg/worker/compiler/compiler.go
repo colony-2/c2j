@@ -597,7 +597,7 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 				commandInput["optional_inputs"] = metadata.OptionalInputs
 			}
 			if i > 0 {
-				commandInput["prior"] = stepInput
+				commandInput["prior"] = frozenChildWaitCommandPrior(taskType, stepInput)
 			}
 			if continuation != nil {
 				commandInput["eagain_count"] = continuationCount
@@ -871,6 +871,26 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 		stepInput = normalizedOutput
 	}
 	return completeNodeScope(ctx, resCtx, template.ExecutionOutput{Outputs: stepInput, ArtifactRefs: stepArtifacts, Artifacts: stepOutputArtifacts, Jobs: stepJobs})
+}
+
+func frozenChildWaitCommandPrior(taskType string, input map[string]any) map[string]any {
+	switch taskType {
+	case "recipes.run_and_wait:await":
+		if _, exists := input["goal_ids"]; exists {
+			return input
+		}
+		prior := maps.Clone(input)
+		prior["goal_ids"] = []any{}
+		return prior
+	case "recipe.run_and_get_result:finish":
+		prior := maps.Clone(input)
+		if _, exists := prior["goal_id"]; !exists {
+			prior["goal_id"] = ""
+		}
+		return prior
+	default:
+		return input
+	}
 }
 
 func (d DefaultRecipeExecutor) innerSequence(ctx workflow.Context, parentCtx *template.ResolutionContext, metadata recipe.NodeMetadata, outputTemplate map[string]interface{}, sequence []recipe.Node, inheritRootStatus bool) error {

@@ -84,7 +84,6 @@ func TestCommandExecutionActivity_Execute_InjectsProtectedCurrentJobEnv(t *testi
 		WithCurrentJobContext(jobcontext.Current{
 			TenantID:           "tenant",
 			JobID:              "job-1",
-			GoalID:             "goal-1",
 			InvocationSequence: 0,
 			InvocationHash:     "hash-1",
 		}).

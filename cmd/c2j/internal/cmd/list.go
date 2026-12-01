@@ -29,7 +29,6 @@ func newListCmd() *cobra.Command {
 	}
 
 	flags := cmd.Flags()
-	flags.StringSliceVar(&opts.GoalIDs, "goal", nil, "Filter by primary or additional goal IDs (repeatable)")
 	opts.ExecutionFlags.AddFlags(flags)
 	flags.BoolVar(&opts.CompatibleWithExecution, "compatible-with-execution", false, "Deprecated: compact listings require explicit job inspection for execution compatibility")
 	flags.BoolVar(&opts.IncludeUnresolved, "include-unresolved", false, "Deprecated with --compatible-with-execution; inspect selected jobs instead")

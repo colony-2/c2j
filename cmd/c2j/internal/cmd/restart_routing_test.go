@@ -12,7 +12,7 @@ import (
 )
 
 func TestRestartRoutingNeverBypassesTaskHelper(t *testing.T) {
-	current := jobcontext.Current{TenantID: "tenant", JobID: "current", GoalID: "goal"}
+	current := jobcontext.Current{TenantID: "tenant", JobID: "current"}
 	for k, v := range jobcontext.EnvForCurrent(current) {
 		t.Setenv(k, v)
 	}

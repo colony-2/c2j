@@ -2,15 +2,15 @@ package jobcontext
 
 import (
 	"fmt"
-	"github.com/colony-2/c2j/pkg/jobref"
 	"strconv"
 	"strings"
+
+	"github.com/colony-2/c2j/pkg/jobref"
 )
 
 const (
 	CurrentContextVersionEnv     = "C2J_CURRENT_CONTEXT_VERSION"
 	CurrentTenantIDEnv           = "C2J_CURRENT_TENANT_ID"
-	CurrentGoalIDEnv             = "C2J_CURRENT_GOAL_ID"
 	CurrentJobIDEnv              = "C2J_CURRENT_JOB_ID"
 	CurrentJobTypeEnv            = "C2J_CURRENT_JOB_TYPE"
 	CurrentOpTypeEnv             = "C2J_CURRENT_OP_TYPE"
@@ -36,12 +36,12 @@ const (
 	TenantIDEnv = "C2J_TENANT_ID"
 
 	CurrentContextVersion = "1"
+	legacyCurrentGoalEnv  = "C2J_CURRENT_GOAL_ID"
 )
 
 type Current struct {
 	CellID             string `json:"cell_id,omitempty"`
 	CellRepo           string `json:"cell_repo,omitempty"`
-	GoalID             string `json:"goal_id,omitempty"`
 	TenantID           string `json:"tenant_id,omitempty"`
 	JobID              string `json:"job_id,omitempty"`
 	JobType            string `json:"job_type,omitempty"`
@@ -59,7 +59,6 @@ type Current struct {
 type Parent struct {
 	CellID             string `json:"cell_id,omitempty"`
 	CellRepo           string `json:"cell_repo,omitempty"`
-	GoalID             string `json:"goal_id,omitempty"`
 	TenantID           string `json:"tenant_id,omitempty"`
 	JobID              string `json:"job_id,omitempty"`
 	JobType            string `json:"job_type,omitempty"`
@@ -79,7 +78,6 @@ type StartedJobContext struct {
 	Cell                 string `json:"cell,omitempty"`
 	CellID               string `json:"cell_id,omitempty"`
 	CellRepo             string `json:"cell_repo,omitempty"`
-	GoalID               string `json:"goal_id,omitempty"`
 	TenantID             string `json:"tenant_id,omitempty"`
 	JobID                string `json:"job_id,omitempty"`
 	RecipeName           string `json:"recipe,omitempty"`
@@ -88,9 +86,8 @@ type StartedJobContext struct {
 }
 
 type StartedJobsContext struct {
-	GoalIDs []string            `json:"goal_ids,omitempty"`
-	JobIDs  []string            `json:"job_ids"`
-	Items   []StartedJobContext `json:"items"`
+	JobIDs []string            `json:"job_ids"`
+	Items  []StartedJobContext `json:"items"`
 }
 
 type ChildJobBroker struct {
@@ -141,7 +138,7 @@ func EnvForCurrent(c Current) map[string]string {
 	env[CurrentContextVersionEnv] = CurrentContextVersion
 	env[CurrentTenantIDEnv] = strings.TrimSpace(c.TenantID)
 	env[CurrentJobIDEnv] = strings.TrimSpace(c.JobID)
-	env[CurrentGoalIDEnv] = "" // Clear inherited legacy identity.
+	env[legacyCurrentGoalEnv] = ""
 	env[TenantIDEnv] = strings.TrimSpace(c.TenantID)
 	setIfNotEmpty(env, CurrentJobTypeEnv, c.JobType)
 	setIfNotEmpty(env, CurrentOpTypeEnv, c.OpType)
@@ -183,7 +180,6 @@ func CurrentFromEnv(getenv func(string) string) (Current, bool, error) {
 	}
 	current := Current{
 		CellID: strings.TrimSpace(getenv(CurrentCellIDEnv)), CellRepo: strings.TrimSpace(getenv(CurrentCellRepoEnv)),
-		GoalID:           strings.TrimSpace(getenv(CurrentGoalIDEnv)),
 		TenantID:         strings.TrimSpace(getenv(CurrentTenantIDEnv)),
 		JobID:            strings.TrimSpace(getenv(CurrentJobIDEnv)),
 		JobType:          strings.TrimSpace(getenv(CurrentJobTypeEnv)),
@@ -206,7 +202,7 @@ func CurrentFromEnv(getenv func(string) string) (Current, bool, error) {
 		current.InvocationSequence = seq
 	}
 
-	if !hasAnyCurrentEnv(current, seqRaw) {
+	if !hasAnyCurrentEnv(current, seqRaw) && strings.TrimSpace(getenv(legacyCurrentGoalEnv)) == "" {
 		return Current{}, false, nil
 	}
 	if current.TenantID == "" || current.JobID == "" {
@@ -250,7 +246,7 @@ func setIfNotEmpty(env map[string]string, key string, value string) {
 }
 
 func hasAnyCurrentEnv(c Current, seqRaw string) bool {
-	return c.CellID != "" || c.CellRepo != "" || c.GoalID != "" || c.TenantID != "" ||
+	return c.CellID != "" || c.CellRepo != "" || c.TenantID != "" ||
 		c.JobID != "" ||
 		c.JobType != "" ||
 		c.OpType != "" ||
@@ -270,7 +266,7 @@ func MergeStartedJobs(groups ...StartedJobsContext) (StartedJobsContext, error) 
 	out := EmptyStartedJobsContext()
 	seen := map[string]int{}
 	for _, group := range groups {
-		if len(group.Items) == 0 && (len(group.JobIDs) > 0 || len(group.GoalIDs) > 0) {
+		if len(group.Items) == 0 && len(group.JobIDs) > 0 {
 			return out, fmt.Errorf("started job projections require complete items")
 		}
 		for _, item := range group.Items {
@@ -290,7 +286,6 @@ func MergeStartedJobs(groups ...StartedJobsContext) (StartedJobsContext, error) 
 				}
 				continue
 			}
-			item.GoalID = ""
 			seen[key] = len(out.Items)
 			out.Items = append(out.Items, item)
 			out.JobIDs = append(out.JobIDs, item.JobID)

@@ -124,7 +124,6 @@ outputs: {children: '${{ sequence.children.outputs.children }}'}
 				require.EqualValues(t, 2, children[i].Outputs["count"])
 				require.Equal(t, []any{"a", "b"}, children[i].Outputs["ids"])
 			}
-			require.Equal(t, children[0].GoalID, children[1].GoalID)
 			require.Equal(t, children[0].CellID, children[1].CellID)
 			require.Equal(t, "completed", children[2].Status)
 			require.Equal(t, true, children[2].Outputs["ordinary"])

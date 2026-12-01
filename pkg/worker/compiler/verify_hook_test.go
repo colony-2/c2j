@@ -184,7 +184,8 @@ func TestVerifyHookSubmissionEnvironmentAndGate(t *testing.T) {
 	for _, fixture := range []struct {
 		name                     string
 		failGate                 string
-		missingWaitGoal          bool
+		missingWait              bool
+		retiredWaitGoal          bool
 		missingCompilerReadiness bool
 		unexpectedTimedJobDB     bool
 	}{
@@ -223,7 +224,8 @@ func TestVerifyHookSubmissionEnvironmentAndGate(t *testing.T) {
 		{name: "parentage-gate", failGate: "TestLeaseParentage"},
 		{name: "parallel-gate", failGate: "^TestParallel(LaunchErrorClassification"},
 		{name: "response-legacy-isolation-gate", failGate: "TestResponsePersistenceLegacyIsolation"},
-		{name: "missing-wait-help", missingWaitGoal: true},
+		{name: "missing-wait-help", missingWait: true},
+		{name: "retired-wait-help", retiredWaitGoal: true},
 		{name: "missing-compiler-readiness", missingCompilerReadiness: true},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
@@ -339,10 +341,11 @@ if [[ "$*" == *'test run --file testdata/repros/native-response-persistence/unex
 fi
 if [ "$1" = submit ]; then
   test "$#" = 2 && test "$2" = --help
-  for flag in --wait-job --wait-job-success --wait-goal --wait-until --submitter-dependency; do
-    if [ "$MISSING_WAIT_GOAL" = true ] && [ "$flag" = --wait-goal ]; then continue; fi
+  for flag in --wait-job --wait-job-success --wait-until --submitter-dependency; do
+    if [ "$MISSING_WAIT" = true ] && [ "$flag" = --wait-job-success ]; then continue; fi
     printf '  %s value\n' "$flag"
   done
+  if [ "$RETIRED_WAIT_GOAL" = true ]; then printf '  --wait-goal  obsolete\n'; fi
 fi
 `
 			catalogEvents := filepath.Join(root, "catalog-events.json")
@@ -367,7 +370,7 @@ fi
 			}
 			cmd := exec.Command("bash", "-c", fixtureShell(node))
 			cmd.Dir = root
-			cmd.Env = append(os.Environ(), "TEST_LOG=tests.log", "PATH="+bin+":"+os.Getenv("PATH"), "OUTBOX="+outbox, "COMMANDS="+commands, "FAIL_GATE="+fixture.failGate, fmt.Sprintf("MISSING_WAIT_GOAL=%t", fixture.missingWaitGoal), fmt.Sprintf("MISSING_COMPILER_READINESS=%t", fixture.missingCompilerReadiness), "C2J_CURRENT_JOB_ID=live", "C2J_CHILD_JOB_TOKEN=live", "C2J_WORKSPACE_ROOT=live", "C2J_JOBDB=embed:///", "C2J_TENANT_ID=live", "C2J_OBJECT_OUTBOX=live", "C2J_TEST_SUBMIT_BINARY=/stale/c2j", "C2J_REQUIRE_EXECUTION_BASE_CATALOG=true")
+			cmd.Env = append(os.Environ(), "TEST_LOG=tests.log", "PATH="+bin+":"+os.Getenv("PATH"), "OUTBOX="+outbox, "COMMANDS="+commands, "FAIL_GATE="+fixture.failGate, fmt.Sprintf("MISSING_WAIT=%t", fixture.missingWait), fmt.Sprintf("RETIRED_WAIT_GOAL=%t", fixture.retiredWaitGoal), fmt.Sprintf("MISSING_COMPILER_READINESS=%t", fixture.missingCompilerReadiness), "C2J_CURRENT_JOB_ID=live", "C2J_CHILD_JOB_TOKEN=live", "C2J_WORKSPACE_ROOT=live", "C2J_JOBDB=embed:///", "C2J_TENANT_ID=live", "C2J_OBJECT_OUTBOX=live", "C2J_TEST_SUBMIT_BINARY=/stale/c2j", "C2J_REQUIRE_EXECUTION_BASE_CATALOG=true")
 			cmd.Env = append(cmd.Env, "VERIFY_CLEANUP="+node.Inputs["env"].(map[string]any)["VERIFY_CLEANUP"].(string))
 			cmd.Env = append(cmd.Env, "HISTORY_GATE_EVENTS="+historyEvents, "CATALOG_GATE_EVENTS="+catalogEvents, "CLONE_GATE_EVENTS="+cloneEvents)
 			cmd.Env = append(cmd.Env, "TIMED_EAGAIN_EVENTS="+timedEvents, "C2J_TIMED_EAGAIN_CANDIDATE="+timedGateCandidate)
@@ -407,7 +410,7 @@ fi
 					expectedExit = 1
 				}
 				require.Equal(t, expectedExit, cmd.ProcessState.ExitCode(), "%s\n%s", out, log)
-			} else if fixture.missingWaitGoal || fixture.missingCompilerReadiness {
+			} else if fixture.missingWait || fixture.retiredWaitGoal || fixture.missingCompilerReadiness {
 				require.Error(t, err)
 				require.Equal(t, 1, cmd.ProcessState.ExitCode())
 			} else {
@@ -500,7 +503,7 @@ fi
 				require.Contains(t, string(raw), "go test -mod=readonly -count=1 -v -timeout=5m ./pkg/jobsemantics ./pkg/recipe ./pkg/template ./pkg/starter ./pkg/worker/compiler ./pkg/recipetest -run ^TestExactJobQuotedMarker|^TestSequenceNodeWhen\n", "marker regressions must exercise admission, evaluation, saved backend execution and both recipe-test runners")
 			}
 			if strings.Contains(string(raw), "^TestExactJob|") {
-				require.Contains(t, string(raw), "./pkg/jobdbschema ./pkg/jobrecovery ./cmd/c2j/internal/swfruntime", "legacy committed receipt acceptance and owner connection wiring must gate verification")
+				require.Contains(t, string(raw), "./pkg/jobdbschema ./cmd/c2j/internal/swfruntime", "exact-job admission and runtime wiring must gate verification")
 				require.Contains(t, string(raw), "./pkg/jobref ./pkg/jobsemantics ./pkg/recipe ./pkg/jobcontext", "exact-job gate must collect typed raw-CEL regressions alongside submission/replay checks")
 			}
 			if fixture.failGate == "TestLeaseBoundRestartHelperSubmission" {

@@ -88,8 +88,8 @@ func TestSubmittedTitleMetadataAndListings(t *testing.T) {
 					page, err := recipejob.ListRecipeJobs(ctx, guard, recipejob.ListRecipeJobsRequest{TenantID: "t", JobIDs: []string{ref.JobID}})
 					require.NoError(t, err)
 					require.Len(t, page.Jobs, 1)
-					checkTitleJSON(t, page.Jobs[0], tc.want, ref.GoalID)
-					checkTitleJSON(t, joblist.JobFromSummary(listed.Jobs[0]), tc.want, ref.GoalID)
+					checkTitleJSON(t, page.Jobs[0], tc.want, "")
+					checkTitleJSON(t, joblist.JobFromSummary(listed.Jobs[0]), tc.want, "")
 					require.EqualValues(t, 1, guard.calls.Load())
 				})
 			}

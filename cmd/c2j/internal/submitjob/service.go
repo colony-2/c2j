@@ -31,7 +31,6 @@ type submitResult struct {
 	Cell     string `json:"cell"`
 	CellID   string `json:"cell_id"`
 	CellRepo string `json:"cell_repo"`
-	GoalID   string `json:"goal_id,omitempty"`
 	TenantID string `json:"tenant_id"`
 	JobID    string `json:"job_id"`
 	Recipe   string `json:"recipe"`
@@ -227,8 +226,8 @@ func Run(ctx context.Context, opts Options) error {
 		if err != nil {
 			return err
 		}
-		ref := jobref.Ref{Cell: resp.Cell, CellID: resp.CellID, CellRepo: resp.CellRepo, TenantID: resp.TenantID, JobID: resp.JobID, GoalID: resp.GoalID}
-		if err := ref.ValidateSelected(jobdb.SubmitJob{TenantId: start.TenantId, JobID: start.JobID, GoalID: resp.GoalID}); err != nil {
+		ref := jobref.Ref{Cell: resp.Cell, CellID: resp.CellID, CellRepo: resp.CellRepo, TenantID: resp.TenantID, JobID: resp.JobID}
+		if err := ref.ValidateSubmission(jobdb.SubmitJob{TenantId: start.TenantId, JobID: start.JobID}); err != nil {
 			return err
 		}
 		if resp.Cell != target.CellName || resp.CellID != target.CellID || resp.CellRepo != target.CellRepo || resp.Recipe != recipeName {
@@ -237,7 +236,6 @@ func Run(ctx context.Context, opts Options) error {
 		result = submitResult{
 			Cell: resp.Cell, CellID: resp.CellID, CellRepo: resp.CellRepo,
 			TenantID: resp.TenantID,
-			GoalID:   resp.GoalID,
 			JobID:    resp.JobID,
 			Recipe:   resp.Recipe,
 		}
@@ -262,7 +260,6 @@ func Run(ctx context.Context, opts Options) error {
 			Cell: jobKey.Cell, CellID: jobKey.CellID, CellRepo: jobKey.CellRepo,
 			TenantID: jobKey.TenantID,
 			JobID:    jobKey.JobID,
-			GoalID:   jobKey.GoalID,
 			Recipe:   recipeName,
 		}
 		return closeHandle(writeSubmitResult(opts, result))
@@ -289,7 +286,6 @@ func Run(ctx context.Context, opts Options) error {
 }
 
 func writeSubmitResult(opts Options, result submitResult) error {
-	result.GoalID = ""
 	if opts.JSONOutput {
 		return json.NewEncoder(opts.Stdout).Encode(result)
 	}

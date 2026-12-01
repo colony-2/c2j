@@ -96,7 +96,7 @@ func (c *captureSubmitter) SubmitJobRef(_ context.Context, job jobdb.SubmitJob) 
 	if id == "" {
 		id = "generated"
 	}
-	return jobref.Ref{Cell: job.Cell, CellID: "captured-cell", CellRepo: job.CellRepo, GoalID: "test-goal", TenantID: job.TenantId, JobID: id}, nil
+	return jobref.Ref{Cell: job.Cell, CellID: "captured-cell", CellRepo: job.CellRepo, TenantID: job.TenantId, JobID: id}, nil
 }
 
 func TestJobMetadataFromStartJob_JSONFields(t *testing.T) {

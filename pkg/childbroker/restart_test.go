@@ -22,7 +22,7 @@ func (p *restartProbe) Restart(_ context.Context, q jobrestart.Request) (*jobres
 }
 func TestRestartHelperAuthenticationAndCancellation(t *testing.T) {
 	p := &restartProbe{}
-	server, err := Start(jobrestart.WithAPI(context.Background(), p), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "current", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := Start(jobrestart.WithAPI(context.Background(), p), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "current"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -51,7 +51,7 @@ func TestRestartHelperAuthenticationAndCancellation(t *testing.T) {
 // JP-14, JP-16, JP-20: helper validation is independent of the installed API.
 func TestRestartHelperPatchIngress(t *testing.T) {
 	p := &restartProbe{}
-	server, err := Start(jobrestart.WithAPI(context.Background(), p), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "current", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := Start(jobrestart.WithAPI(context.Background(), p), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "current"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })

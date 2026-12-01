@@ -91,7 +91,7 @@ func TestTaskInspectionReadsTerminalChildWithoutSubmitGrant(t *testing.T) {
 				require.NoError(t, e)
 				_, e = api.Inspect(ctx, jobinspect.Request{Operation: "show", JobID: pretender.JobKey.JobId})
 				require.NoError(t, e)
-				current := jobcontext.Current{TenantID: "tenant", JobID: parent.JobKey.JobId, GoalID: parent.GoalID}
+				current := jobcontext.Current{TenantID: "tenant", JobID: parent.JobKey.JobId}
 				server, e := childbroker.Start(scope, childbroker.Options{Current: current, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 				require.NoError(t, e)
 				defer server.Close()

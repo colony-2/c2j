@@ -187,7 +187,6 @@ func inspectExecution(ctx context.Context, getenv func(string) string, destinati
 	for _, pair := range [][2]string{
 		{current.TenantID, selfinfo.Value(remote.Execution.TenantID)},
 		{current.JobID, selfinfo.Value(remote.Execution.JobID)},
-		{current.GoalID, selfinfo.Value(remote.Execution.GoalID)},
 		{current.InvocationHash, selfinfo.Value(remote.Execution.InvocationHash)},
 		{current.InvocationPath, selfinfo.Value(remote.Execution.InvocationPath)},
 	} {
@@ -198,7 +197,7 @@ func inspectExecution(ctx context.Context, getenv func(string) string, destinati
 	return remote
 }
 
-// Inspection tolerates missing optional goal metadata and preserves partial job
+// Inspection preserves partial job
 // identity. Submission's stricter environment parser remains unchanged.
 func currentForInspection(getenv func(string) string) (jobcontext.Current, bool, bool) {
 	var c jobcontext.Current
@@ -207,7 +206,7 @@ func currentForInspection(getenv func(string) string) (jobcontext.Current, bool,
 		name string
 		dst  *string
 	}{
-		{jobcontext.CurrentTenantIDEnv, &c.TenantID}, {jobcontext.CurrentJobIDEnv, &c.JobID}, {jobcontext.CurrentGoalIDEnv, &c.GoalID},
+		{jobcontext.CurrentTenantIDEnv, &c.TenantID}, {jobcontext.CurrentJobIDEnv, &c.JobID},
 		{jobcontext.CurrentJobTypeEnv, &c.JobType}, {jobcontext.CurrentOpTypeEnv, &c.OpType}, {jobcontext.CurrentOpStepEnv, &c.OpStep},
 		{jobcontext.CurrentOpTaskTypeEnv, &c.OpTaskType}, {jobcontext.CurrentCellNameEnv, &c.CellName},
 		{jobcontext.CurrentRepositorySourceEnv, &c.RepositorySource}, {jobcontext.CurrentGitRefEnv, &c.GitRef},
@@ -276,7 +275,6 @@ func writeSelf(out io.Writer, r SelfReport) error {
 		row("Execution:", e.Status+" ("+e.Source+")")
 		row("Job:", optional(e.JobID))
 		row("Tenant:", optional(e.TenantID))
-		row("Goal:", optional(e.GoalID))
 		row("Task ID:", optional(e.TaskID))
 		row("Task type:", optional(e.TaskType))
 		attempt, ordinal := "unknown", "unknown"

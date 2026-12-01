@@ -6,13 +6,16 @@ import (
 
 	"github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/contextual"
+	"github.com/colony-2/c2j/pkg/jobrestart"
 	"github.com/colony-2/c2j/pkg/recipe"
 	"github.com/stretchr/testify/require"
 )
 
 func patchFixture(t *testing.T) *ResolutionContext {
 	t.Helper()
-	root, err := NewRecipeResolutionContext(&contextual.GitCommitContext{PersistHash: "keep-commit"}, nil, contextual.JobContext{Workflow: contextual.WorkflowContext{GoalID: "before"}, GitBase: contextual.GitBaseContext{BaseRef: "main"}})
+	var workflow contextual.WorkflowContext
+	require.NoError(t, json.Unmarshal([]byte(`{"goal_id":"before","job_id":"retained-job"}`), &workflow))
+	root, err := NewRecipeResolutionContext(&contextual.GitCommitContext{PersistHash: "keep-commit"}, nil, contextual.JobContext{Workflow: workflow, GitBase: contextual.GitBaseContext{BaseRef: "main"}})
 	require.NoError(t, err)
 	seq, err := root.NewChildContext(ScopeSequence, recipe.NodeMetadata{ID: "s"}, "", map[string]any{})
 	require.NoError(t, err)
@@ -105,7 +108,7 @@ func TestJSONPatchFailureAtomicity(t *testing.T) {
 		`{"op":"replace","path":"` + base + `","value":[]}`,
 		`{"op":"copy","from":"` + base + `/object","path":"/context/git"}`,
 		`{"op":"copy","from":"` + base + `/object","path":"/context/git"},{"op":"remove","path":"/context/git"}`,
-		`{"op":"copy","from":"` + base + `/n","path":"/context/workflow/goal_id"}`,
+		`{"op":"copy","from":"` + base + `/n","path":"/context/workflow/job_id"}`,
 	} {
 		t.Run(tail, func(t *testing.T) {
 			rc := patchFixture(t)
@@ -119,7 +122,7 @@ func TestJSONPatchFailureAtomicity(t *testing.T) {
 				v := *rc.workspaceBase
 				workspace = &v
 			}
-			raw := `[{"op":"replace","path":"/context/workflow/goal_id","value":"changed"},{"op":"replace","path":"` + base + `/object/key","value":"changed"},` + tail + `]`
+			raw := `[{"op":"replace","path":"/context/workflow/job_id","value":"changed"},{"op":"replace","path":"` + base + `/object/key","value":"changed"},` + tail + `]`
 			require.Error(t, rc.ApplyContextPatch(parseTestPatch(t, raw)))
 			after, err := json.Marshal(rc.TemplateData)
 			require.NoError(t, err)
@@ -139,13 +142,18 @@ func TestJSONPatchPropagationAndCEL(t *testing.T) {
 	rc := patchFixture(t)
 	rc.Parent.TemplateData.Context.Workflow.CellName = "ancestor-only"
 	rc.TemplateData.Context.Workflow.CellName = "selected"
-	require.NoError(t, rc.ApplyContextPatch(parseTestPatch(t, `[
+	rawPatch := []byte(`[
   {"op":"replace","path":"/context/workflow/goal_id","value":"patched"},
   {"op":"add","path":"/sequence/a~1b~0c/outputs/array/-","value":4},
   {"op":"add","path":"/context/artifacts","value":{}},
   {"op":"add","path":"/context/artifacts/any","value":{"kind":"value","value":{"unknown":[null,1]}}}
- ]`)))
-	require.Equal(t, "patched", rc.Parent.TemplateData.Context.Workflow.GoalID)
+ ]`)
+	_, err := jobrestart.ParsePatch(rawPatch)
+	require.ErrorContains(t, err, "unsupported typed context field")
+	require.NoError(t, rc.ApplyRestartPayload(rawPatch))
+	encoded, err := json.Marshal(rc.Parent.TemplateData.Context.Workflow)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"goal_id":"patched"`)
 	require.Equal(t, "ancestor-only", rc.Parent.TemplateData.Context.Workflow.CellName)
 	require.Contains(t, rc.TemplateData.Context.Artifacts, "any")
 	value, err := rc.ResolveValueWithLocals("${{ context.workflow.goal_id }}", nil)
@@ -161,7 +169,9 @@ func TestJSONPatchPropagationAndCEL(t *testing.T) {
 func TestRestartPayloadShapeBoundary(t *testing.T) {
 	rc := patchFixture(t)
 	require.NoError(t, rc.ApplyRestartPayload([]byte(`{"job":{"workflow":{"goal_id":"legacy"}},"scopes":[{"container":"sequence","id":"a/b~c","outputs":{"null":null,"array":[9]}}]}`)))
-	require.Equal(t, "legacy", rc.TemplateData.Context.Workflow.GoalID)
+	encoded, err := json.Marshal(rc.TemplateData.Context.Workflow)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"goal_id":"legacy"`)
 	current, err := rc.ResolveValueWithLocals("${{ json_stringify(context.workflow) }}", nil)
 	require.NoError(t, err)
 	require.NotContains(t, current, "goal_id", "historical identity is not a current context export")
@@ -213,7 +223,7 @@ func TestJSONPatchOutputAndTestOnlyPreserveWorkspaceCaches(t *testing.T) {
 	require.NoError(t, scoped.ApplyContextPatch(parseTestPatch(t, `[{"op":"test","path":"/sequence/a~1b~0c/outputs/array/3","value":"next"}]`)))
 	require.Equal(t, before, scoped.TemplateData.Context)
 	require.Equal(t, base, *scoped.workspaceBase)
-	require.NoError(t, scoped.ApplyContextPatch(parseTestPatch(t, `[{"op":"replace","path":"/context/workflow/goal_id","value":"changed"}]`)))
+	require.NoError(t, scoped.ApplyRestartPayload([]byte(`[{"op":"replace","path":"/context/workflow/goal_id","value":"changed"}]`)))
 	require.Equal(t, before.GitTask, scoped.TemplateData.Context.GitTask)
 	require.Equal(t, base, *scoped.workspaceBase)
 }

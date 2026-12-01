@@ -830,9 +830,6 @@ func errorChainForLog(err error) []string {
 }
 
 func (s *Service) RestartRecipeJob(ctx context.Context, req model.RestartRecipeJobRequest) (*model.RestartRecipeJobResponse, error) {
-	if req.Goal.Mode != "" && req.Goal.Mode != "new" {
-		return nil, fmt.Errorf("goal sharing is unsupported; restart creates an independent job")
-	}
 	if err := jobrestart.ValidatePatch(req.Patch); err != nil {
 		return nil, err
 	}
@@ -879,7 +876,7 @@ func (s *Service) RestartRecipeJob(ctx context.Context, req model.RestartRecipeJ
 	if _, ok := s.engine.(jobref.RestartSubmitter); ok {
 		restartSubmitter = s.engine
 	}
-	newKey, err := starter.RestartRecipeJob(ctx, restartSubmitter, jobdb.JobKey{TenantId: projectID, JobId: jobID}, req.ScopeID, req.Patch, starter.RestartOptions{Goal: req.Goal.Mode, RequestID: req.RequestID})
+	newKey, err := starter.RestartRecipeJob(ctx, restartSubmitter, jobdb.JobKey{TenantId: projectID, JobId: jobID}, req.ScopeID, req.Patch, starter.RestartOptions{RequestID: req.RequestID})
 	if err != nil {
 		if errors.Is(err, jobdb.ErrJobNotFound) {
 			return nil, ErrNotFound

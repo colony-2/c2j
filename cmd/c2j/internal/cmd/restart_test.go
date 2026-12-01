@@ -28,7 +28,7 @@ func (p *restartProbe) Restart(_ context.Context, q jobrestart.Request) (*jobres
 		return nil, p.failure
 	}
 	return &jobrestart.Response{
-		Ref:     &jobref.Ref{JobID: "new", GoalID: "goal", TenantID: "tenant", Cell: "source", CellID: "immutable", CellRepo: "example.test/source"},
+		Ref:     &jobref.Ref{JobID: "new", TenantID: "tenant", Cell: "source", CellID: "immutable", CellRepo: "example.test/source"},
 		Points:  &jobrestart.Points{ProjectID: "tenant", JobID: q.JobID, RestartScopes: []jobrestart.RestartScope{{ScopeID: "opaque", ChapterOrdinal: 9, Title: "Recorded title", Path: []string{"x"}, StartedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}}},
 		Context: &jobrestart.RestartContext{ProjectID: "tenant", JobID: q.JobID, ScopeID: "opaque", ChapterOrdinal: 9, Job: map[string]any{"git": map[string]any{"ref": "main"}}, Visible: map[string]any{"vars": map[string]any{"actual_name": "full"}, "inputs": nil, "sequence": map[string]any{"prior": map[string]any{"outputs": map[string]any{"secret": "[REDACTED]"}}}}, RedactedPaths: []string{"/visible/sequence/prior/outputs/secret"}},
 	}, nil
@@ -73,7 +73,6 @@ func TestRestartExplicitSelectors(t *testing.T) {
 		out, err := executeRestartTest(newRestartCommand(restartTestOpen(p)), append([]string{"job", "--request-id", "id"}, args...)...)
 		require.NoError(t, err)
 		require.Contains(t, out, `"job_id":"new"`)
-		require.Equal(t, "new", p.requests[0].Goal)
 	}
 }
 func joinArgs(args []string) string { raw, _ := json.Marshal(args); return string(raw) }
@@ -81,13 +80,12 @@ func TestRestartPatchFileAndLegacy(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "patch.json")
 	require.NoError(t, os.WriteFile(file, []byte(`[{"op":"add","path":"/sequence/write/outputs/arbitrary","value":[1,null]}]`), 0600))
 	p := &restartProbe{}
-	out, err := executeRestartTest(newRestartCommand(restartTestOpen(p)), "self", "--scope", "opaque", "--request-id", "same", "--goal", "new", "--patch-file", file)
+	out, err := executeRestartTest(newRestartCommand(restartTestOpen(p)), "self", "--scope", "opaque", "--request-id", "same", "--patch-file", file)
 	require.NoError(t, err)
 	require.Contains(t, out, `"cell":"source"`)
 	q := p.requests[0]
 	require.Equal(t, "current", q.JobID)
 	require.Equal(t, "same", q.RequestID)
-	require.Equal(t, "new", q.Goal)
 	require.Equal(t, "/sequence/write/outputs/arbitrary", (*q.Patch)[0].Path)
 	p.requests = nil
 	_, err = executeRestartTest(newRestartCommand(restartTestOpen(p)), "job", "--scope", "opaque", "--request-id", "legacy")

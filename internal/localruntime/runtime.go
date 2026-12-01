@@ -43,13 +43,15 @@ func (r Runtime) RetireCell(ctx context.Context, req jobdb.RetireCellRequest) (j
 	return r.ConsumerRuntime.RetireCell(Context(ctx), req)
 }
 func (r Runtime) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jobdb.JobHandle, error) {
-	ctx = Context(ctx)
 	if req.Job.GoalID != "" {
-		ctx = jobdb.WithPrimaryGoalSelectionAuthorizer(ctx, func(context.Context, jobdb.GoalKey, jobdb.ResolvedCell) error { return nil })
+		return jobdb.JobHandle{}, jobdb.ErrPrimaryGoalSelectionUnsupported
 	}
-	return r.ConsumerRuntime.SubmitJob(ctx, req)
+	return r.ConsumerRuntime.SubmitJob(Context(ctx), req)
 }
 func (r Runtime) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJobRequest) (jobdb.JobHandle, error) {
+	if req.Job.ShareGoal {
+		return jobdb.JobHandle{}, jobdb.ErrJobGoalSemanticsUnsupported
+	}
 	return r.ConsumerRuntime.SubmitRestartJob(Context(ctx), req)
 }
 func (r Runtime) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jobdb.ListJobsResponse, error) {

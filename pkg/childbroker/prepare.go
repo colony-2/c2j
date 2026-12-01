@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -18,8 +19,11 @@ func Prepare(ctx context.Context, broker jobcontext.ChildJobBroker, req SubmitRe
 	if req.SubmitterDependency != nil {
 		return starter.Descriptor{}, fmt.Errorf("submitter_dependency is only supported for fresh child submissions")
 	}
-	if req.Start.GoalID != "" || req.Descriptor != nil {
-		return starter.Descriptor{}, jobdb.ErrPrimaryGoalSelectionUnsupported
+	if req.Descriptor != nil {
+		return starter.Descriptor{}, jobdb.ErrInvalidDependency
+	}
+	if err := req.Start.ValidateIndependentSubmission(); err != nil {
+		return starter.Descriptor{}, err
 	}
 	broker.Endpoint = strings.TrimRight(broker.Endpoint, "/") + "/prepare"
 	return prepareRPC(ctx, broker, req)
@@ -35,12 +39,18 @@ func (s *Server) handlePrepare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req SubmitRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<20)).Decode(&req); err != nil {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
 		writeSelectionError(w, err)
 		return
 	}
-	if req.Start.GoalID != "" || req.Descriptor != nil {
-		writeSelectionError(w, jobdb.ErrPrimaryGoalSelectionUnsupported)
+	if decoder.Decode(new(any)) != io.EOF {
+		http.Error(w, "invalid prepare request", http.StatusBadRequest)
+		return
+	}
+	if req.Descriptor != nil {
+		writeSelectionError(w, jobdb.ErrInvalidDependency)
 		return
 	}
 	if req.SubmitterDependency != nil {

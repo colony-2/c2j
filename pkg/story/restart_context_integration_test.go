@@ -3,8 +3,12 @@ package story_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -293,9 +297,7 @@ func TestRestartContextAndOrdinalAPI(t *testing.T) {
 			require.Equal(t, before, after, "inspection never writes history")
 
 			patch := &coretask.ContextPatch{{Op: "replace", Path: "/sequence/inner/outputs/value", Value: []byte(`"patched"`)}}
-			restarted, err := f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), Goal: struct {
-				Mode string `json:"mode"`
-			}{Mode: "new"}, ProjectID: f.key.TenantId, JobID: f.key.JobId, ChapterOrdinal: &target, Patch: patch})
+			restarted, err := f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), ProjectID: f.key.TenantId, JobID: f.key.JobId, ChapterOrdinal: &target, Patch: patch})
 			require.NoError(t, err)
 			key := jobdb.JobKey{TenantId: f.key.TenantId, JobId: restarted.JobID}
 			f.run(t, key)
@@ -311,9 +313,7 @@ func TestRestartContextAndOrdinalAPI(t *testing.T) {
 			// A restart at the same boundary replaces that boundary's old patch.
 			same := f.inspect(t, key, *newOps[2].RestartChapterOrdinal)
 			require.Equal(t, snapshot.Visible["sequence"], same.Visible["sequence"])
-			again, err := f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), Goal: struct {
-				Mode string `json:"mode"`
-			}{Mode: "new"}, ProjectID: key.TenantId, JobID: key.JobId, ChapterOrdinal: newOps[2].RestartChapterOrdinal})
+			again, err := f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), ProjectID: key.TenantId, JobID: key.JobId, ChapterOrdinal: newOps[2].RestartChapterOrdinal})
 			require.NoError(t, err)
 			againKey := jobdb.JobKey{TenantId: key.TenantId, JobId: again.JobID}
 			f.run(t, againKey)
@@ -354,16 +354,12 @@ outputs: {count: '${{ states.loop.outputs.count }}'}
 		f.inspectScope(t, f.key, scope.ScopeID)
 	}
 	scopeID := states[1].RestartScopeID
-	restarted, err := f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), Goal: struct {
-		Mode string `json:"mode"`
-	}{Mode: "new"}, ProjectID: f.key.TenantId, JobID: f.key.JobId, ScopeID: scopeID})
+	restarted, err := f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), ProjectID: f.key.TenantId, JobID: f.key.JobId, ScopeID: scopeID})
 	require.NoError(t, err)
 	key := jobdb.JobKey{TenantId: f.key.TenantId, JobId: restarted.JobID}
 	f.run(t, key)
 	require.EqualValues(t, 2, f.story(t, key).Root.Output.(map[string]any)["count"])
-	patched, err := f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), ProjectID: f.key.TenantId, JobID: f.key.JobId, ScopeID: scopeID, Patch: &coretask.ContextPatch{{Op: "replace", Path: "/states/loop/outputs/count", Value: []byte(`10`)}}, Goal: struct {
-		Mode string `json:"mode"`
-	}{Mode: "new"}})
+	patched, err := f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), ProjectID: f.key.TenantId, JobID: f.key.JobId, ScopeID: scopeID, Patch: &coretask.ContextPatch{{Op: "replace", Path: "/states/loop/outputs/count", Value: []byte(`10`)}}})
 	require.NoError(t, err)
 	patchedKey := jobdb.JobKey{TenantId: f.key.TenantId, JobId: patched.JobID}
 	f.run(t, patchedKey)
@@ -376,16 +372,12 @@ func TestRestartContextRejectsInvalidTargets(t *testing.T) {
 	for _, ordinal := range []int64{-1, 999999, *storyNodes(st.Root, "op", restartProbeOp)[0].TaskOrdinal} {
 		_, err := f.service.GetRestartContext(f.ctx, story.GetRestartContextRequest{ProjectID: f.key.TenantId, JobID: f.key.JobId, ChapterOrdinal: ordinal})
 		require.ErrorIs(t, err, story.ErrInvalidRestartBoundary)
-		_, err = f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), Goal: struct {
-			Mode string `json:"mode"`
-		}{Mode: "new"}, ProjectID: f.key.TenantId, JobID: f.key.JobId, ChapterOrdinal: &ordinal})
+		_, err = f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), ProjectID: f.key.TenantId, JobID: f.key.JobId, ChapterOrdinal: &ordinal})
 		require.ErrorIs(t, err, story.ErrInvalidRestartBoundary)
 	}
 	_, err := f.service.GetRestartContext(f.ctx, story.GetRestartContextRequest{ProjectID: "wrong-tenant", JobID: f.key.JobId, ChapterOrdinal: *st.Root.RestartChapterOrdinal})
 	require.ErrorIs(t, err, story.ErrNotFound)
-	_, err = f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), Goal: struct {
-		Mode string `json:"mode"`
-	}{Mode: "new"}, ProjectID: f.key.TenantId, JobID: f.key.JobId, ScopeID: st.RestartScopes[0].ScopeID, ChapterOrdinal: st.Root.RestartChapterOrdinal})
+	_, err = f.service.RestartRecipeJob(f.ctx, story.RestartRecipeJobRequest{RequestID: uuid.NewString(), ProjectID: f.key.TenantId, JobID: f.key.JobId, ScopeID: st.RestartScopes[0].ScopeID, ChapterOrdinal: st.Root.RestartChapterOrdinal})
 	require.ErrorIs(t, err, story.ErrInvalidRestartBoundary)
 }
 
@@ -416,7 +408,6 @@ func TestSubmissionRestartPreservesInputsAndArtifacts(t *testing.T) {
 				require.Empty(t, byScope.Visible["inputs"])
 				require.NotContains(t, byScope.Visible, "sequence", "no recipe scope exists at submission")
 				req := story.RestartRecipeJobRequest{ProjectID: key.TenantId, JobID: key.JobId, RequestID: uuid.NewString()}
-				req.Goal.Mode = "new"
 				if selector == "ordinal" {
 					ordinal := int64(0)
 					req.ChapterOrdinal = &ordinal
@@ -466,7 +457,6 @@ outputs:
 			req := story.RestartRecipeJobRequest{ProjectID: f.key.TenantId, JobID: f.key.JobId, ScopeID: st.Root.RestartScopeID, RequestID: "repair-attempt"}
 			restarted, err := f.service.RestartRecipeJob(f.ctx, req)
 			require.NoError(t, err)
-			require.Empty(t, restarted.GoalID)
 			require.Equal(t, f.key.TenantId, restarted.TenantID)
 			require.NotEmpty(t, restarted.JobID)
 			require.NotEmpty(t, info.CellID)
@@ -501,7 +491,6 @@ outputs:
 			}
 			retries.Wait()
 			req.RequestID = "different-attempt"
-			req.Goal.Mode = "new"
 			fresh, err := f.service.RestartRecipeJob(f.ctx, req)
 			require.NoError(t, err)
 			require.NotEqual(t, restarted.JobID, fresh.JobID)
@@ -547,7 +536,6 @@ outputs: {count: '${{ sequence.nested.outputs.count + 1 }}'}
 			require.Len(t, ops, 3)
 			require.Equal(t, int32(3), f.task.calls.Load())
 			req := story.RestartRecipeJobRequest{ProjectID: f.key.TenantId, JobID: f.key.JobId, ChapterOrdinal: ops[2].RestartChapterOrdinal, RequestID: uuid.NewString()}
-			req.Goal.Mode = "new"
 			restarted, err := f.service.RestartRecipeJob(f.ctx, req)
 			require.NoError(t, err)
 			f.task.fail.Store(false)
@@ -568,7 +556,7 @@ outputs: {count: '${{ sequence.nested.outputs.count + 1 }}'}
 
 // Exercise the real broker/service/starter chain, including the complete native
 // receipt which the older story response projects down to tenant/job/goal.
-func TestGoalBrokerRestartReceiptReplay(t *testing.T) {
+func TestExactJobBrokerRestartReceiptReplay(t *testing.T) {
 	for _, backend := range []string{"sqlite", "remote"} {
 		t.Run(backend, func(t *testing.T) {
 			f := newRestartFixture(t, backend, restartSequenceRecipe, true)
@@ -581,7 +569,7 @@ func TestGoalBrokerRestartReceiptReplay(t *testing.T) {
 					return starter.RestartRecipeJob(ctx, engine, key, scope, patch, opts)
 				},
 			}
-			server, err := childbroker.Start(jobrestart.WithAPI(f.ctx, api), childbroker.Options{Submitter: engine, Current: jobcontext.Current{TenantID: f.key.TenantId, JobID: f.key.JobId, GoalID: original.GoalID}})
+			server, err := childbroker.Start(jobrestart.WithAPI(f.ctx, api), childbroker.Options{Submitter: engine, Current: jobcontext.Current{TenantID: f.key.TenantId, JobID: f.key.JobId}})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			broker, found, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -589,28 +577,79 @@ func TestGoalBrokerRestartReceiptReplay(t *testing.T) {
 			require.True(t, found)
 			client := childbroker.JobClient{Broker: broker}
 			request := jobrestart.Request{Operation: "submit", JobID: f.key.JobId, Selector: jobrestart.Selector{Scope: starter.SubmissionRestartScopeID}, RequestID: "broker-repair"}
+			list := jobdb.ListJobsRequest{TenantIds: []string{f.key.TenantId}, IncludeHidden: true}
+			before, err := f.runtime.ListJobs(f.ctx, list)
+			require.NoError(t, err)
+			sourceChapters, err := f.runtime.ListChapters(f.ctx, jobdb.ListChaptersRequest{JobKey: f.key})
+			require.NoError(t, err)
+			upstream, err := url.Parse(broker.Endpoint)
+			require.NoError(t, err)
+			brokerPath := upstream.Path
+			upstream.Path = ""
+			lost := make(chan jobrestart.Response, 1)
+			proxy := httputil.NewSingleHostReverseProxy(upstream)
+			proxy.ModifyResponse = func(response *http.Response) error {
+				if response.StatusCode != http.StatusOK {
+					return nil
+				}
+				var committed jobrestart.Response
+				if err := json.NewDecoder(response.Body).Decode(&committed); err != nil {
+					return err
+				}
+				lost <- committed
+				return errors.New("discard committed restart response")
+			}
+			proxy.ErrorHandler = func(writer http.ResponseWriter, _ *http.Request, _ error) {
+				conn, _, err := writer.(http.Hijacker).Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+			}
+			drop := httptest.NewServer(proxy)
+			t.Cleanup(drop.Close)
+			losingClient := client
+			losingClient.Broker.Endpoint = drop.URL + brokerPath
+			_, err = losingClient.Restart(f.ctx, request)
+			require.ErrorContains(t, err, "helper unavailable")
+			var committed jobrestart.Response
+			select {
+			case committed = <-lost:
+			default:
+				t.Fatal("the response was not lost after commitment")
+			}
 			first, err := client.Restart(f.ctx, request)
 			require.NoError(t, err)
 			require.NotNil(t, first.Ref)
+			require.Equal(t, committed.Ref, first.Ref)
+			after, err := f.runtime.ListJobs(f.ctx, list)
+			require.NoError(t, err)
+			require.Len(t, after.Jobs, len(before.Jobs)+1)
+			sourceAfter, err := f.runtime.GetJob(f.ctx, f.key)
+			require.NoError(t, err)
+			require.Equal(t, original, sourceAfter)
+			chaptersAfter, err := f.runtime.ListChapters(f.ctx, jobdb.ListChaptersRequest{JobKey: f.key})
+			require.NoError(t, err)
+			require.Equal(t, sourceChapters, chaptersAfter)
 			ref := *first.Ref
 			require.NotEmpty(t, ref.JobID)
-			require.Equal(t, jobref.Ref{TenantID: f.key.TenantId, JobID: ref.JobID, GoalID: ref.GoalID, Cell: original.Cell, CellID: original.CellID, CellRepo: original.CellRepo}, ref)
-			require.NotEqual(t, original.GoalID, ref.GoalID)
+			require.Equal(t, jobref.Ref{TenantID: f.key.TenantId, JobID: ref.JobID, Cell: original.Cell, CellID: original.CellID, CellRepo: original.CellRepo}, ref)
+			destination, err := f.runtime.GetJob(f.ctx, ref.Key())
+			require.NoError(t, err)
+			require.NotEqual(t, original.GoalID, destination.GoalID)
 			f.task.fail.Store(false)
 			f.run(t, ref.Key())
-			goal, err := f.runtime.GetGoal(f.ctx, jobdb.GoalKey{TenantId: ref.TenantID, GoalID: ref.GoalID})
+			goal, err := f.runtime.GetGoal(f.ctx, jobdb.GoalKey{TenantId: ref.TenantID, GoalID: destination.GoalID})
 			require.NoError(t, err)
 			require.Equal(t, jobdb.GoalSucceeded, goal.State)
 			replay, err := client.Restart(f.ctx, request)
 			require.NoError(t, err)
 			require.Equal(t, first, replay)
 			started := server.StartedJobs()
-			require.Len(t, started.Items, 2, "the helper records both accepted observations")
+			require.Len(t, started.Items, 3, "the helper observes the committed request and both retries")
 			for _, item := range started.Items {
 				require.Equal(t, ref.CellID, item.CellID)
 				require.Equal(t, ref.CellRepo, item.CellRepo)
 				require.Equal(t, ref.Cell, item.Cell)
-				require.Empty(t, item.GoalID)
 				require.Equal(t, ref.JobID, item.JobID)
 				require.Equal(t, ref.TenantID, item.TenantID)
 			}

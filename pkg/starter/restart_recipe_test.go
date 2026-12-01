@@ -114,7 +114,7 @@ func stringPtr(s string) *string { return &s }
 func (c *captureEngine) SubmitRestartJobRef(_ context.Context, request jobdb.SubmitRestartJobRequest) (jobref.Ref, error) {
 	req := request.Job
 	c.last = &req
-	return jobref.Ref{TenantID: req.PriorJobKey.TenantId, JobID: "restarted", GoalID: "goal", Cell: func() string {
+	return jobref.Ref{TenantID: req.PriorJobKey.TenantId, JobID: "restarted", Cell: func() string {
 		if req.Cell != "" {
 			return req.Cell
 		}

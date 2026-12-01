@@ -2,6 +2,7 @@ package recipetest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -44,7 +45,6 @@ func TestScenarioBindingRejectsUnprovedIdentity(t *testing.T) {
 	t.Run("goal-free native receipt", func(t *testing.T) {
 		f := fixture()
 		r := receipt
-		r.Ref.GoalID = ""
 		f.scenario.report.Receipts = []scenariotest.Submission{r}
 		require.NoError(t, f.bindScenarioJobs(ctx, rt, "binding"))
 		require.Equal(t, target.JobID, f.scenario.report.Jobs["receiver"].Ref.JobID)
@@ -63,7 +63,7 @@ func TestScenarioBindingRejectsUnprovedIdentity(t *testing.T) {
 			case "missing_cell_id":
 				r.Ref.CellID = ""
 			case "goal":
-				r.Ref.GoalID = "foreign"
+				r.Ref.TenantID = "foreign"
 			case "repository":
 				r.Ref.CellRepo = "foreign"
 			}
@@ -141,40 +141,34 @@ func TestScenarioBindingRejectsUnprovedIdentity(t *testing.T) {
 }
 
 func TestScenarioSubmissionRefContract(t *testing.T) {
-	native := jobref.Ref{TenantID: "tenant", JobID: "job", Cell: "root", CellID: "cell-id", CellRepo: "example.test/repo", GoalID: "historical-goal"}
-	for _, outputGoal := range []string{"", native.GoalID} {
-		for _, receiptGoal := range []string{"", native.GoalID} {
-			t.Run("output="+outputGoal+"/receipt="+receiptGoal, func(t *testing.T) {
-				output, receipt := native, native
-				output.GoalID, receipt.GoalID = outputGoal, receiptGoal
-				require.True(t, sameScenarioSubmissionRef(output, receipt))
-				for _, field := range []string{"tenant", "job", "cell", "cell_id", "repository"} {
-					t.Run(field, func(t *testing.T) {
-						for _, value := range []string{"foreign", ""} {
-							bad := output
-							switch field {
-							case "tenant":
-								bad.TenantID = value
-							case "job":
-								bad.JobID = value
-							case "cell":
-								bad.Cell = value
-							case "cell_id":
-								bad.CellID = value
-							case "repository":
-								bad.CellRepo = value
-							}
-							require.False(t, sameScenarioSubmissionRef(bad, receipt), "changed or missing output identity")
-							require.False(t, sameScenarioSubmissionRef(receipt, bad), "changed or missing native identity")
+	native := jobref.Ref{TenantID: "tenant", JobID: "job", Cell: "root", CellID: "cell-id", CellRepo: "example.test/repo"}
+	for _, legacy := range []string{"", "historical-goal"} {
+		t.Run("legacy="+legacy, func(t *testing.T) {
+			receipt := native
+			var output jobref.Ref
+			require.NoError(t, json.Unmarshal([]byte(`{"tenant_id":"tenant","job_id":"job","cell":"root","cell_id":"cell-id","cell_repo":"example.test/repo","goal_id":"`+legacy+`"}`), &output))
+			require.True(t, sameScenarioSubmissionRef(output, receipt))
+			for _, field := range []string{"tenant", "job", "cell", "cell_id", "repository"} {
+				t.Run(field, func(t *testing.T) {
+					for _, value := range []string{"foreign", ""} {
+						bad := output
+						switch field {
+						case "tenant":
+							bad.TenantID = value
+						case "job":
+							bad.JobID = value
+						case "cell":
+							bad.Cell = value
+						case "cell_id":
+							bad.CellID = value
+						case "repository":
+							bad.CellRepo = value
 						}
-					})
-				}
-			})
-		}
+						require.False(t, sameScenarioSubmissionRef(bad, receipt), "changed or missing output identity")
+						require.False(t, sameScenarioSubmissionRef(receipt, bad), "changed or missing native identity")
+					}
+				})
+			}
+		})
 	}
-	t.Run("contradictory historical metadata", func(t *testing.T) {
-		bad := native
-		bad.GoalID = "foreign"
-		require.False(t, sameScenarioSubmissionRef(bad, native))
-	})
 }

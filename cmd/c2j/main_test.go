@@ -5,10 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/colony-2/c2j/pkg/childbroker"
-	"github.com/colony-2/c2j/pkg/jobcontext"
-	"github.com/colony-2/c2j/pkg/jobinspect"
-	"github.com/colony-2/c2j/pkg/selfinfo"
 	"io"
 	"log"
 	"net/http"
@@ -18,6 +14,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/colony-2/c2j/pkg/childbroker"
+	"github.com/colony-2/c2j/pkg/jobcontext"
+	"github.com/colony-2/c2j/pkg/jobinspect"
+	"github.com/colony-2/c2j/pkg/selfinfo"
 
 	"github.com/stretchr/testify/require"
 )
@@ -139,7 +140,7 @@ func TestDAGCLIProcessExitCodes(t *testing.T) {
 		code int
 	}{{"complete", dagProcessAPI{}, 0}, {"partial", dagProcessAPI{partial: true}, 2}, {"absent", dagProcessAPI{absent: true}, 1}} {
 		t.Run(tc.name, func(t *testing.T) {
-			current := jobcontext.Current{TenantID: "tenant", JobID: "selected", GoalID: "goal"}
+			current := jobcontext.Current{TenantID: "tenant", JobID: "selected"}
 			server, err := childbroker.Start(jobinspect.WithAPI(context.Background(), tc.api), childbroker.Options{Current: current, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 			require.NoError(t, err)
 			defer server.Close()

@@ -296,10 +296,7 @@ func (v *validationJobContext) AwaitDependencies(deps ...jobdb.Dependency) ([]jo
 	return v.inner.AwaitDependencies(deps...)
 }
 func (v *validationJobContext) AwaitGoals(ids ...string) ([]jobdb.DependencyResolution, error) {
-	if v.inner == nil {
-		return nil, nil
-	}
-	return v.inner.AwaitGoals(ids...)
+	return nil, fmt.Errorf("goal waits are unsupported; select an exact job")
 }
 
 func (v *validationJobContext) Job() jobdb.JobHandle {

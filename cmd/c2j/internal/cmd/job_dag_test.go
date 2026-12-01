@@ -362,7 +362,7 @@ func TestJobDAGWarningsAndSubtree(t *testing.T) {
 
 func TestJobDAGAuthenticatedSelf(t *testing.T) {
 	a := &dagCLIAPI{}
-	current := jobcontext.Current{TenantID: "tenant", JobID: "selected-full-id", GoalID: "goal"}
+	current := jobcontext.Current{TenantID: "tenant", JobID: "selected-full-id"}
 	s, err := childbroker.Start(jobinspect.WithAPI(context.Background(), a), childbroker.Options{Current: current, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer s.Close()

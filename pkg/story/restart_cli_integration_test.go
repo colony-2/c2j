@@ -54,7 +54,7 @@ func TestRestartCLIEndToEnd(t *testing.T) {
 			svc.Submit = func(ctx context.Context, key jobdb.JobKey, scope string, patch *task.ContextPatch, opts starter.RestartOptions) (jobref.Ref, error) {
 				return starter.RestartRecipeJob(ctx, jobdbschema.WorkflowEngine{Engine: f.engine, Registry: f.runtime.(jobdb.JobSchemaRegistry)}, key, scope, patch, opts)
 			}
-			current := jobcontext.Current{TenantID: f.key.TenantId, JobID: f.key.JobId, GoalID: "current-goal"}
+			current := jobcontext.Current{TenantID: f.key.TenantId, JobID: f.key.JobId}
 			server, err := childbroker.Start(jobrestart.WithAPI(f.ctx, svc), childbroker.Options{Current: current, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 			require.NoError(t, err)
 			defer server.Close()
@@ -128,7 +128,7 @@ func TestRestartCLIEndToEnd(t *testing.T) {
 			legacyBefore, err := f.engine.GetJobRun(f.ctx, jobdb.GetJobRunRequest{JobKey: acceptedLegacy.JobKey, IncludeInputs: true, IncludeOutputs: true})
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(patchFile, legacyBody, 0600))
-			legacyRetry, err := cli("restart", "self", "--scope", scope, "--request-id", "accepted-legacy-cli", "--goal", "new", "--patch-file", patchFile)
+			legacyRetry, err := cli("restart", "self", "--scope", scope, "--request-id", "accepted-legacy-cli", "--patch-file", patchFile)
 			require.Error(t, err)
 			require.Contains(t, string(legacyRetry), "operation array")
 			legacyAfter, err := f.engine.GetJobRun(f.ctx, jobdb.GetJobRunRequest{JobKey: acceptedLegacy.JobKey, IncludeInputs: true, IncludeOutputs: true})
@@ -136,7 +136,7 @@ func TestRestartCLIEndToEnd(t *testing.T) {
 			require.Equal(t, legacyBefore, legacyAfter, "rejection must not alter the accepted historical continuation")
 			require.NoError(t, os.WriteFile(patchFile, []byte(`[{"op":"add","path":"/context/git/author","value":"CLI Author"},{"op":"replace","path":"/sequence/inner/outputs/value","value":"cli-patched"},{"op":"remove","path":"/sequence/inner/outputs/unchanged"},{"op":"add","path":"/sequence/inner/outputs/array","value":[1,2]}]`), 0600))
 			replays := count.replays.Load()
-			args := []string{"restart", "self", "--scope", scope, "--request-id", "cli-retry", "--goal", "new", "--patch-file", patchFile}
+			args := []string{"restart", "self", "--scope", scope, "--request-id", "cli-retry", "--patch-file", patchFile}
 			raw, err = cli(args...)
 			require.NoError(t, err, string(raw))
 			var ref jobref.Ref
@@ -161,7 +161,7 @@ func TestRestartCLIEndToEnd(t *testing.T) {
 			// A later restart retains an earlier boundary patch and its completed prefix.
 			lastScope := storyNodes(restarted.Root, "op", restartProbeOp)[3].RestartScopeID
 			require.Equal(t, "CLI Author", f.inspectScope(t, ref.Key(), lastScope).Job["git"].(map[string]any)["author"])
-			raw, err = cli("restart", ref.JobID, "--scope", lastScope, "--request-id", "retain-earlier", "--goal", "new")
+			raw, err = cli("restart", ref.JobID, "--scope", lastScope, "--request-id", "retain-earlier")
 			require.NoError(t, err, string(raw))
 			var retained jobref.Ref
 			require.NoError(t, json.Unmarshal(raw, &retained))
@@ -170,14 +170,14 @@ func TestRestartCLIEndToEnd(t *testing.T) {
 			require.Equal(t, "cli-patched", f.story(t, retained.Key()).Root.Output.(map[string]any)["value"])
 			// A new patch at the same boundary replaces its old payload.
 			require.NoError(t, os.WriteFile(patchFile, []byte(`[{"op":"replace","path":"/sequence/inner/outputs/value","value":"replacement"}]`), 0600))
-			raw, err = cli("restart", ref.JobID, "--scope", scope, "--request-id", "replace-patch", "--goal", "new", "--patch-file", patchFile)
+			raw, err = cli("restart", ref.JobID, "--scope", scope, "--request-id", "replace-patch", "--patch-file", patchFile)
 			require.NoError(t, err, string(raw))
 			var replaced jobref.Ref
 			require.NoError(t, json.Unmarshal(raw, &replaced))
 			f.run(t, replaced.Key())
 			require.Equal(t, "replacement", f.story(t, replaced.Key()).Root.Output.(map[string]any)["value"])
 			// Omitting a patch at the same boundary restores its original base.
-			args = []string{"restart", replaced.JobID, "--scope", scope, "--request-id", "cli-unpatched", "--goal", "new"}
+			args = []string{"restart", replaced.JobID, "--scope", scope, "--request-id", "cli-unpatched"}
 			raw, err = cli(args...)
 			require.NoError(t, err, string(raw))
 			var unpatched jobref.Ref
@@ -192,7 +192,7 @@ func TestRestartCLIEndToEnd(t *testing.T) {
 				require.Contains(t, string(raw), "submission restart does not support")
 			}
 			require.NoError(t, os.WriteFile(patchFile, []byte(`[]`), 0600))
-			raw, err = cli("restart", "self", "--chapter", "0", "--request-id", "empty-submission", "--goal", "new", "--patch-file", patchFile)
+			raw, err = cli("restart", "self", "--chapter", "0", "--request-id", "empty-submission", "--patch-file", patchFile)
 			require.NoError(t, err, string(raw))
 			// Ordinary caller routing uses the configured tenant URL without a helper.
 			if backend == "sqlite" {
@@ -249,7 +249,7 @@ func TestRestartCLIEndToEndAfterPayloadRejection(t *testing.T) {
 			var url string
 			counter := &restartReplayCounter{Engine: f.engine}
 			if probes {
-				current := jobcontext.Current{TenantID: f.key.TenantId, JobID: f.key.JobId, GoalID: "controlled-goal"}
+				current := jobcontext.Current{TenantID: f.key.TenantId, JobID: f.key.JobId}
 				server, err := childbroker.Start(jobrestart.WithAPI(f.ctx, &restartservice.Service{Engine: counter, Tenant: f.key.TenantId}), childbroker.Options{Current: current, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, server.Close()) })

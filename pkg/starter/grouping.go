@@ -28,7 +28,7 @@ func StartOrAppendRecipeJob(ctx context.Context, start workflowctl.StartJob, spe
 	}
 	// Backend chooses identities and sequencing. Shared receivers have no
 	// exclusive parent, including when this caller creates the generation.
-	start.JobID, start.GoalID, start.Parent, start.Dependencies = "", "", nil, nil
+	start.JobID, start.Parent, start.Dependencies = "", nil, nil
 	job, err := PrepareRecipeJob(ctx, start, StartRecipeJobOptions{}, recipes...)
 	if err != nil {
 		return jobref.Ref{}, err

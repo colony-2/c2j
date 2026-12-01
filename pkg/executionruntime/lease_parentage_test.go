@@ -87,7 +87,7 @@ func TestLeaseParentageSuppliedLease(t *testing.T) {
 				require.NoError(t, err)
 				defer stop()
 				saved = access
-				current := jobcontext.Current{TenantID: "test", JobID: parent.JobKey.JobId, GoalID: parent.GoalID, InvocationHash: "task-invocation"}
+				current := jobcontext.Current{TenantID: "test", JobID: parent.JobKey.JobId, InvocationHash: "task-invocation"}
 				server, err := childbroker.Start(scope, childbroker.Options{Current: current, Submitter: parentageSubmitFunc(access.Submit)})
 				require.NoError(t, err)
 				defer server.Close()
@@ -96,7 +96,7 @@ func TestLeaseParentageSuppliedLease(t *testing.T) {
 				require.True(t, ok)
 				rec, err := recipe.LoadRecipeFromString([]byte("id: child\nversion: '1'\nsequence: []\noutputs: {}\n"))
 				require.NoError(t, err)
-				forged := jobcontext.Parent{TenantID: "test", JobID: "forged", GoalID: "forged", InvocationHash: "forged"}
+				forged := jobcontext.Parent{TenantID: "test", JobID: "forged", InvocationHash: "forged"}
 				req, err := childbroker.NewSubmitRequest(scope, workflowctl.StartJob{TenantId: "test", JobID: "child", Cell: "allowed", CellRepo: "example.test/allowed", RecipeName: "child", Parent: &forged}, nil, *rec)
 				require.NoError(t, err)
 				wrong := req
@@ -105,8 +105,8 @@ func TestLeaseParentageSuppliedLease(t *testing.T) {
 				_, err = childbroker.Submit(ctx, broker, wrong)
 				require.Error(t, err)
 				selected := req
-				selected.Start.GoalID = parent.GoalID
-				_, err = childbroker.PrepareSelected(ctx, broker, selected)
+				require.NoError(t, json.Unmarshal([]byte(`{"goal_id":"retired"}`), &selected.Start))
+				_, err = childbroker.Prepare(ctx, broker, selected)
 				require.ErrorContains(t, err, "primary goal selection is unsupported")
 				_, err = base.GetJob(ctx, jobdb.JobKey{TenantId: "test", JobId: "child"})
 				require.ErrorIs(t, err, jobdb.ErrJobNotFound, "rejected preparation must not publish")

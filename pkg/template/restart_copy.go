@@ -11,7 +11,6 @@ import (
 
 func cloneRestartJobs(v jobcontext.StartedJobsContext) jobcontext.StartedJobsContext {
 	v.JobIDs = slices.Clone(v.JobIDs)
-	v.GoalIDs = slices.Clone(v.GoalIDs)
 	v.Items = slices.Clone(v.Items)
 	return v
 }

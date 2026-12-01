@@ -117,7 +117,7 @@ func TestSubmitterDependencyCLI(t *testing.T) {
 			out, err := f.run(args, nil)
 			f.ctx = sourceCtx
 			require.NoError(t, err, string(out))
-			ref := f.checkSubmission(out, "")
+			ref := f.checkSubmission(out)
 			key := jobdb.JobKey{TenantId: ref.TenantID, JobId: ref.JobID}
 			rows, err := f.rt.ListJobs(f.ctx, jobdb.ListJobsRequest{TenantIds: []string{ref.TenantID}, JobKeys: []jobdb.JobKey{key}})
 			require.NoError(t, err)
@@ -196,7 +196,7 @@ func TestSubmitterDependencyCLI(t *testing.T) {
 					require.NoError(t, err, string(out))
 					require.EqualValues(t, 1, legacy.Load())
 					require.Zero(t, explicit.Load())
-					f.checkSubmission(out, "")
+					f.checkSubmission(out)
 				} else {
 					require.Error(t, err, string(out))
 					require.Contains(t, string(out), "submitter-dependency")

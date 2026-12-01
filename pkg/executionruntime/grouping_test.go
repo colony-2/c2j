@@ -92,7 +92,6 @@ func TestGroupedLeaseAuthorityAndHookCeiling(t *testing.T) {
 				require.NotEmpty(t, a.CellID)
 				require.Equal(t, "test", a.Cell)
 				require.Equal(t, "tenant", a.TenantID)
-				require.NotEmpty(t, a.GoalID)
 				_, err = access.StartOrAppend(local, wrong)
 				require.ErrorIs(t, err, jobdb.ErrLeasePermissionDenied)
 				accepted, err := base.ListChapters(ctx, jobdb.ListChaptersRequest{JobKey: a.Key()})

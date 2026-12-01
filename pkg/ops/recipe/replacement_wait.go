@@ -187,7 +187,7 @@ func (wait *replacementWait) runCompleteBatch(deps ops.OpDependencies, ctx conte
 			return fmt.Errorf("missing replacement dependency bindings")
 		}
 		for index, binding := range resolved {
-			if binding.Target != targets[index].Target || binding.SatisfiedByJobID == "" {
+			if !exactJobBinding(targets[index], binding) {
 				return fmt.Errorf("invalid replacement dependency binding")
 			}
 			bindings[binding.Target.JobID] = binding.SatisfiedByJobID

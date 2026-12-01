@@ -3,7 +3,7 @@ package jobcontext
 import "testing"
 
 func TestCurrentEnvRoundTrip(t *testing.T) {
-	current := Current{GoalID: "parent-goal",
+	current := Current{
 		TenantID:           " tenant ",
 		JobID:              " job ",
 		JobType:            "recipe",

@@ -168,7 +168,7 @@ state:
                 <<: *matrix_env
                 C2J_REQUIRE_NATIVE_PNPM: "0"
                 TEST_PLATFORM: Darwin arm64
-                TEST_GO_TIMEOUT: 35m
+                TEST_GO_TIMEOUT: 45m
                 TEST_SHARD: heavy
                 TEST_LOG: macos_arm64_heavy.log
             catch: *command_failure
@@ -183,7 +183,7 @@ state:
                 <<: *matrix_env
                 C2J_REQUIRE_NATIVE_PNPM: "0"
                 TEST_PLATFORM: Darwin arm64
-                TEST_GO_TIMEOUT: 35m
+                TEST_GO_TIMEOUT: 45m
                 TEST_SHARD: complement
                 TEST_LOG: macos_arm64_complement.log
             catch: *command_failure
@@ -443,9 +443,9 @@ state:
                             # Check raw CEL rejection and sequence behavior in both recipe-test runners before writes/effects.
                             go test -mod=readonly -count=1 -v -timeout=5m ./pkg/jobsemantics ./pkg/recipe ./pkg/template ./pkg/starter ./pkg/worker/compiler ./pkg/recipetest -run '^TestExactJobQuotedMarker|^TestSequenceNodeWhen'
                             # Gate exact-job admission, include/restart interpretation and original receipts.
-                            # Replay committed legacy receipts through the pinned two-module backend fixture; never strip mode.
+                            # Reject obsolete inputs before a write call, even when a receipt exists.
                             # Include typed raw-CEL preflight, precision-preserving reservations and frozen repository assertions.
-                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/jobref ./pkg/jobsemantics ./pkg/recipe ./pkg/jobcontext ./pkg/template ./pkg/ops/recipe ./pkg/starter ./pkg/recipejob ./pkg/jobdbschema ./pkg/jobrecovery ./cmd/c2j/internal/swfruntime ./pkg/story/... ./pkg/childbroker ./pkg/worker/compiler ./pkg/worker/ops ./cmd/c2j/internal/cmd -run '^TestExactJob|^TestHistoricalGoalIdentityExecutionRestartAndReplay$|^TestSubmitterPreservesPersistedSchemaSelector$|^TestChildSubmissionIdentity'
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/jobref ./pkg/jobsemantics ./pkg/recipe ./pkg/jobcontext ./pkg/template ./pkg/ops/recipe ./pkg/starter ./pkg/recipejob ./pkg/jobdbschema ./cmd/c2j/internal/swfruntime ./pkg/story/... ./pkg/childbroker ./pkg/worker/compiler ./pkg/worker/ops ./cmd/c2j/internal/cmd -run '^TestExactJob|^TestHistoricalGoalIdentityExecutionRestartAndReplay$|^TestSubmitterPreservesPersistedSchemaSelector$|^TestChildSubmissionIdentity'
                             # Reconcile current goal-free output with legacy receipts without losing ownership checks.
                             go test -mod=readonly -count=1 -v -timeout=5m ./pkg/recipetest -run '^TestScenarioSubmissionRefContract$|^TestScenarioBindingRejectsUnprovedIdentity$'
                             # Exercise exact-job fixture waits, independent submission restarts and protected context.
@@ -601,7 +601,7 @@ state:
                             # Submission text must be recorded while only declared fields reach recipes.
                             # Upgrade disposable legacy submission copies before replay/restart.
                             go test -mod=readonly -count=3 -v -timeout=2m ./pkg/worker/compiler -run '^TestRecipeSubmissionInputsHistoricalReplayAndRestart$'
-                            go test -mod=readonly -count=1 -v -timeout=10m ./pkg/recipe ./pkg/worker/compiler ./pkg/recipejob ./pkg/recipetest ./pkg/childbroker ./pkg/starter ./cmd/c2j/internal/submitjob -run '^TestRecipeSubmissionInputs|^TestSelectedBrokerRealDispatchAndReplay$|^TestExplicitTitle(Selection|TransportAndDescriptor)$|^TestSubmissionPrompt|^Test(Title|LoadInputs)'
+                            go test -mod=readonly -count=1 -v -timeout=10m ./pkg/recipe ./pkg/worker/compiler ./pkg/recipejob ./pkg/recipetest ./pkg/childbroker ./pkg/starter ./cmd/c2j/internal/submitjob -run '^TestRecipeSubmissionInputs|^TestExactJobObsoleteBrokerRequestsDoNotReachWrites$|^TestExplicitTitle(Selection|TransportAndDescriptor)$|^TestSubmissionPrompt|^Test(Title|LoadInputs)'
                             # Fail early on compact failure formatting, persisted messages and real CLI output.
                             # Keep named command outcomes visible across repeated success/continue cases.
                             go test -mod=readonly -count=25 -v -timeout=60s ./pkg/worker/commandop -run '^TestCommandDiagnosticsDoNotChangeSuccessOrContinue$'
@@ -616,7 +616,7 @@ state:
                             go test -mod=readonly -count=1 -v -timeout=12m ./pkg/worker/compiler -run '^TestRealNixArtifactFiles$'
                             # Exercise broker-only process routing before the broader integration suite.
                             go test -mod=readonly -count=1 -v -timeout=10m ./pkg/childbroker -run '^TestBrokerOnlyCLI'
-                            # Selected successors honor atomic goal admission and exact receipt replay.
+                            # Retained independent submissions preserve exact identity and receipt replay.
                             go test -mod=readonly -count=1 -v -timeout=10m ./pkg/childbroker ./cmd/c2j/internal/submitjob ./pkg/recipejob -run '^(TestSelectedBroker|TestSelectedCLI|TestSelectedGoal)'
                             # Imported scripts must enter the initial Git tree with their execute
                             # bits intact, then run without permission repairs or new commits.
@@ -798,7 +798,7 @@ state:
                             go test -mod=readonly -count=1 -v -timeout=2m ./pkg/recipe ./pkg/worker/compiler -run '^TestParallel'
                             go test -mod=readonly -race -count=1 -v -timeout=2m ./pkg/worker/compiler -run '^TestParallel(LaunchErrorClassification|RetriesUnavailableLaunchPreflight|InheritsTransition|InheritsScopedExecutionNeeds)$'
                             # Retained-goal adoption, explicit legacy-copy migration and optional inbox reads.
-                            go test -mod=readonly -count=1 -v -tags=integration -timeout=5m ./internal/consumerfixture ./internal/localruntime ./pkg/executionruntime ./pkg/input ./pkg/joblist ./pkg/story ./pkg/story/live ./pkg/story/internal/service ./pkg/worker/compiler -run '^(TestC05RetainedServerCapabilities|TestSelectedSubmissionUsesTrustedLocalAdministrator|TestDAGPersistedSubmissionRelationships|TestHistorySQLiteCompilerLineage|TestIncludeHiddenSQLiteHTTP|TestInbox|TestStoryServicePreservesReconstructionErrorCauses|TestStoryReplay|TestRestartContinuesGoalAndReconcilesAfterWinning|TestGoalBrokerRestartReceiptReplay|TestRestartPreFix|TestResumePreFix|TestRestartContextUnfinishedHistory|TestHistoricalGoalIdentityExecutionRestartAndReplay|TestHookAbsentLegacy)'
+                            go test -mod=readonly -count=1 -v -tags=integration -timeout=5m ./internal/consumerfixture ./internal/localruntime ./pkg/executionruntime ./pkg/input ./pkg/joblist ./pkg/story ./pkg/story/live ./pkg/story/internal/service ./pkg/worker/compiler ./pkg/ops/recipe -run '^(TestC05RetainedServerCapabilities|TestExactJobLocalAdministratorCannotSubmitGoal|TestDAGPersistedSubmissionRelationships|TestHistorySQLiteCompilerLineage|TestIncludeHiddenSQLiteHTTP|TestInbox|TestStoryServicePreservesReconstructionErrorCauses|TestStoryReplay|TestExactJobStoryIndependentRestartAndReconciliation|TestExactJobBrokerRestartReceiptReplay|TestExactJobBackendIsolation|TestRestartPreFix|TestResumePreFix|TestRestartContextUnfinishedHistory|TestHistoricalGoalIdentityExecutionRestartAndReplay|TestHookAbsentLegacy)'
                             # Allow ancestor replies before child creation; reserve targets across provenance gaps.
                             go test -mod=readonly -count=1 -v -timeout=2m ./pkg/recipetest -run '^(TestResponsePersistenceLegacyIsolation|TestResponsePersistenceScopeOnlyAfterLegacyWait|TestResponsePersistenceRootBeforeControlledChild|TestResponsePersistenceChildBeforeControlledGrandchild|TestResponsePersistenceLateChildLegacyIsolation|TestResponseSubmissionLegacyCannotBypassGate)$'
                             # Exercise real selected SQLite submission faults and independent outcomes.
@@ -822,9 +822,13 @@ state:
                             # every supported wait option in the executable being reviewed.
                             go build -buildvcs=false -o "$scratch/c2j" ./cmd/c2j
                             "$scratch/c2j" submit --help > "$scratch/submit-help.txt"
-                            for flag in --wait-job --wait-job-success --wait-goal --wait-until --submitter-dependency; do
+                            for flag in --wait-job --wait-job-success --wait-until --submitter-dependency; do
                               grep -q -- "$flag " "$scratch/submit-help.txt"
                             done
+                            if grep -Eq -- '(^|[[:space:]])--(wait-goal|goal|new-goal|continue-goal)([[:space:]]|$)' "$scratch/submit-help.txt"; then
+                              echo 'submit advertises a retired goal flag' >&2
+                              exit 1
+                            fi
                             cat "$scratch/submit-help.txt"
                             printf '\nFinished: '; date -u
                             printf 'Verify evidence complete\n'

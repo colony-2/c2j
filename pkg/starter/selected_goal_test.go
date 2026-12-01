@@ -4,17 +4,19 @@ import (
 	"context"
 	"encoding/json"
 
+	"testing"
+
 	"github.com/colony-2/c2j/internal/scenariotest"
 	"github.com/colony-2/c2j/pkg/jobcontext"
 	"github.com/colony-2/c2j/pkg/jobref"
 	"github.com/colony-2/c2j/pkg/workflowctl"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestExactJobSelectionRejectsBeforeSubmission(t *testing.T) {
-	start := workflowctl.StartJob{TenantId: "tenant", Cell: "work", RecipeName: "build", JobID: "dest", GoalID: "G"}
+	start := workflowctl.StartJob{TenantId: "tenant", Cell: "work", RecipeName: "build", JobID: "dest"}
+	require.NoError(t, json.Unmarshal([]byte(`{"goal_id":"G"}`), &start))
 	for _, opts := range []StartRecipeJobOptions{{}, {GoalID: "G"}, {JobID: "different"}} {
 		capture := &captureSubmitter{}
 		_, err := StartRecipeJobWithOptions(context.Background(), start, capture, opts)
@@ -26,7 +28,7 @@ func TestExactJobSelectionRejectsBeforeSubmission(t *testing.T) {
 type incompleteSelected struct{}
 
 func (incompleteSelected) SubmitJobRef(_ context.Context, j jobdb.SubmitJob) (jobref.Ref, error) {
-	return jobref.Ref{TenantID: j.TenantId, JobID: j.JobID, GoalID: j.GoalID}, nil
+	return jobref.Ref{TenantID: j.TenantId, JobID: j.JobID}, nil
 }
 func TestSelectedGoalIncompleteReceiptAndDescriptorIntegrity(t *testing.T) {
 	job, err := PrepareRecipeJob(context.Background(), workflowctl.StartJob{TenantId: "tenant", Cell: "work", RecipeName: "build", JobID: "dest", Artifacts: []jobdb.Artifact{jobdb.NewArtifactFromBytes("file", []byte("original"))}}, StartRecipeJobOptions{})
@@ -56,12 +58,12 @@ func TestSelectedGoalIncompleteReceiptAndDescriptorIntegrity(t *testing.T) {
 }
 
 func TestSelectedGoalTransportAndStoredInput(t *testing.T) {
-	start := workflowctl.StartJob{TenantId: "tenant", Cell: "work", RecipeName: "build", JobID: "dest", Inputs: map[string]interface{}{"goal_id": "user-input"}, Parent: &jobcontext.Parent{GoalID: "parent"}, Artifacts: []jobdb.Artifact{jobdb.NewArtifactFromBytes("file", []byte("original"))}}
+	start := workflowctl.StartJob{TenantId: "tenant", Cell: "work", RecipeName: "build", JobID: "dest", Inputs: map[string]interface{}{"goal_id": "user-input"}, Parent: &jobcontext.Parent{JobID: "parent"}, Artifacts: []jobdb.Artifact{jobdb.NewArtifactFromBytes("file", []byte("original"))}}
 	wire, err := json.Marshal(start)
 	require.NoError(t, err)
 	var received workflowctl.StartJob
 	require.NoError(t, json.Unmarshal(wire, &received))
-	require.Empty(t, received.GoalID)
+	require.NoError(t, received.ValidateIndependentSubmission())
 	job, err := PrepareRecipeJob(context.Background(), start, StartRecipeJobOptions{})
 	require.NoError(t, err)
 	require.Empty(t, job.GoalID)
@@ -74,13 +76,12 @@ func TestSelectedGoalTransportAndStoredInput(t *testing.T) {
 	require.NotContains(t, input, "goal_id")
 	require.NoError(t, json.Unmarshal(raw, &received))
 	require.Equal(t, "user-input", received.Inputs["goal_id"])
-	require.Equal(t, "parent", received.Parent.GoalID)
+	require.Equal(t, "parent", received.Parent.JobID)
 	require.NotContains(t, string(job.Metadata), `"parent_goal_id"`)
 	d, err := NewDescriptor(context.Background(), job)
 	require.NoError(t, err)
 	d.Version = 1
 	// A historical descriptor must not be re-prepared or rebound to today's schema.
-	input["goal_id"] = json.RawMessage(`"stale"`)
 	d.Input, err = json.Marshal(input)
 	require.NoError(t, err)
 	d.Job.Schema = &jobdb.JobSchemaSelector{Hash: "sha256:3b77b87e6349ecd231839a13ddfa30d0da797cb019ff56dd81c5b7260c394750"}

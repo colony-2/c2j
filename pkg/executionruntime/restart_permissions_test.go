@@ -84,7 +84,7 @@ func TestLeaseBoundRestartHelperSubmission(t *testing.T) {
 			require.NoError(t, e)
 			rt.RestartAPI = &restartservice.Service{Engine: engine, Tenant: "tenant", Submit: (restartservice.TaskSubmitter{Engine: engine, Registry: base.(jobdb.JobSchemaRegistry)}).Submit}
 			zero := int64(0)
-			helperRequest := jobrestart.Request{Operation: "submit", JobID: source.JobKey.JobId, Selector: jobrestart.Selector{Chapter: &zero}, Goal: "new", RequestID: "restart-through-helper"}
+			helperRequest := jobrestart.Request{Operation: "submit", JobID: source.JobKey.JobId, Selector: jobrestart.Selector{Chapter: &zero}, RequestID: "restart-through-helper"}
 
 			var saved jobrestart.API
 			task := delegationTask(func(local context.Context, tc wf.TaskContext, in jobdb.TaskData) (jobdb.TaskData, error) {
@@ -105,7 +105,7 @@ func TestLeaseBoundRestartHelperSubmission(t *testing.T) {
 				wrong.Job.Cell = "other"
 				_, e = access.Restart(ctx, wrong)
 				require.ErrorIs(t, e, jobdb.ErrLeasePermissionDenied)
-				server, e := childbroker.Start(scope, childbroker.Options{Current: jobcontext.Current{TenantID: "tenant", JobID: tc.JobKey.JobId, GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+				server, e := childbroker.Start(scope, childbroker.Options{Current: jobcontext.Current{TenantID: "tenant", JobID: tc.JobKey.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 				require.NoError(t, e)
 				defer server.Close()
 				broker, _, e := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -122,7 +122,9 @@ func TestLeaseBoundRestartHelperSubmission(t *testing.T) {
 				require.Contains(t, family.Edges, jobinspect.SubmissionEdge{Type: "submission", Parent: tc.JobKey.JobId, Child: result.Ref.JobID})
 				require.Equal(t, "tenant", result.Ref.TenantID)
 				require.NotEqual(t, source.JobKey.JobId, result.Ref.JobID)
-				require.NotEqual(t, source.GoalID, result.Ref.GoalID, "new-goal restart must not reuse the source goal")
+				destination, err := base.GetJob(ctx, result.Ref.Key())
+				require.NoError(t, err)
+				require.NotEqual(t, source.GoalID, destination.GoalID, "restart must not reuse the source legacy goal")
 				retry, e := client.Restart(ctx, helperRequest)
 				require.NoError(t, e)
 				require.Equal(t, result.Ref, retry.Ref)

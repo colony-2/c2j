@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/colony-2/jobdb/pkg/jobdb"
 	"net/http"
+
+	"github.com/colony-2/jobdb/pkg/jobdb"
 )
 
 var selectionErrors = []error{
@@ -27,7 +28,7 @@ func writeSelectionError(w http.ResponseWriter, err error) {
 	w.WriteHeader(http.StatusBadRequest)
 	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": err.Error()})
 }
-func decodeSelectionError(status int, msg string, selected bool) error {
+func decodeSelectionError(msg string) error {
 	var body struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
@@ -38,9 +39,6 @@ func decodeSelectionError(status int, msg string, selected bool) error {
 				return fmt.Errorf("%w: %s", known, body.Message)
 			}
 		}
-	}
-	if selected && (status == 404 || status == 405 || status == 501 || status >= 300 && status < 400) {
-		return jobdb.ErrPrimaryGoalSelectionUnsupported
 	}
 	return fmt.Errorf("child job broker rejected submit: %s", msg)
 }

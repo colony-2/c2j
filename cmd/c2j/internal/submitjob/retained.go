@@ -132,7 +132,7 @@ func publishRetained(ctx context.Context, opts Options, d retainedSubmission, br
 		if ref.Cell != d.Descriptor.Job.Cell || ref.CellRepo != d.Descriptor.Job.CellRepo || ref.Recipe != start.RecipeName {
 			return jobdb.ErrSubmissionReceiptUnavailable
 		}
-		result = submitResult{Cell: ref.Cell, CellID: ref.CellID, CellRepo: ref.CellRepo, TenantID: ref.TenantID, JobID: ref.JobID, GoalID: ref.GoalID, Recipe: ref.Recipe}
+		result = submitResult{Cell: ref.Cell, CellID: ref.CellID, CellRepo: ref.CellRepo, TenantID: ref.TenantID, JobID: ref.JobID, Recipe: ref.Recipe}
 	} else {
 		submitter, ok := handle.Engine.(jobref.Submitter)
 		if !ok {
@@ -142,7 +142,7 @@ func publishRetained(ctx context.Context, opts Options, d retainedSubmission, br
 		if err != nil {
 			return fmt.Errorf("submission ambiguous or rejected; retain request and destination: %w", err)
 		}
-		result = submitResult{Cell: ref.Cell, CellID: ref.CellID, CellRepo: ref.CellRepo, TenantID: ref.TenantID, JobID: ref.JobID, GoalID: ref.GoalID, Recipe: start.RecipeName}
+		result = submitResult{Cell: ref.Cell, CellID: ref.CellID, CellRepo: ref.CellRepo, TenantID: ref.TenantID, JobID: ref.JobID, Recipe: start.RecipeName}
 	}
 	if err := writeSubmitResult(opts, result); err != nil {
 		return err

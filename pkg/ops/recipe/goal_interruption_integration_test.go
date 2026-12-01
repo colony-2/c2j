@@ -43,7 +43,7 @@ func TestExactJobWaitTimeoutAndConsumerCancellation(t *testing.T) {
 				celltest.Create(t, rt, "t", "test", "example.test/test")
 				child, err := sdk.SubmitJob(ctx, jobdb.SubmitJob{TenantId: "t", JobType: "producer", Data: jobdb.NewTaskDataOrPanic(nil), Cell: "test", CellRepo: "example.test/test"})
 				require.NoError(t, err)
-				task := &goalWaitTask{ctl: &workerworkflow.SWFWorkflowControl{Engine: engine}, input: StartedJob{JobID: child.JobKey.JobId, GoalID: child.GoalID}, soft: true}
+				task := &goalWaitTask{ctl: &workerworkflow.SWFWorkflowControl{Engine: engine}, input: StartedJob{JobID: child.JobKey.JobId}, soft: true}
 				worker := wf.ExecutionWorker{JobType: "consumer", Execute: func(c wf.ExecutionContext, in wf.JobData) (wf.JobData, error) {
 					timeout := time.Second
 					if cancelled {

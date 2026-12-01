@@ -82,7 +82,7 @@ func TestWorkspaceDiffCLIProcessC01C02C03C05I06K03K04(t *testing.T) {
 			service := &jobinspect.Service{Runtime: guard, Tenant: "saved-tests"}
 			run := func(api jobinspect.API, args ...string) ([]byte, []byte, int) {
 				t.Helper()
-				current := jobcontext.Current{TenantID: "saved-tests", JobID: f.Job.JobId, GoalID: "goal"}
+				current := jobcontext.Current{TenantID: "saved-tests", JobID: f.Job.JobId}
 				server, e := childbroker.Start(jobinspect.WithAPI(ctx, api), childbroker.Options{Current: current, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 				require.NoError(t, e)
 				defer server.Close()

@@ -31,7 +31,7 @@ func TestBrokerHTTPPreservesSubmissionWaits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := celltest.Context(context.Background())
 			capture := &captureSubmitter{}
-			server, err := Start(ctx, Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "parent", GoalID: "parent-goal"}, Submitter: capture})
+			server, err := Start(ctx, Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "parent"}, Submitter: capture})
 			require.NoError(t, err)
 			defer server.Close()
 			start := workflowctl.StartJob{TenantId: "tenant", JobID: "child", Cell: "test", CellRepo: "example.test/test", RecipeName: "build", Dependencies: tc.deps, AvailableAt: tc.available}

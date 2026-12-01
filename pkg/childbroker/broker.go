@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -105,7 +106,6 @@ type SubmitResponse struct {
 	Cell     string `json:"cell"`
 	CellID   string `json:"cell_id"`
 	CellRepo string `json:"cell_repo"`
-	GoalID   string `json:"goal_id,omitempty"`
 	TenantID string `json:"tenant_id"`
 	JobID    string `json:"job_id"`
 	Recipe   string `json:"recipe"`
@@ -174,8 +174,6 @@ func start(ctx context.Context, opts Options, openListener func() (net.Listener,
 	mux.HandleFunc(submitPath, broker.handleSubmit)
 	mux.HandleFunc(submitPath+submitterDependencyPath, broker.handleSubmit)
 	mux.HandleFunc(submitPath+"/prepare", broker.handlePrepare)
-	mux.HandleFunc(submitPath+"/primary-goal", broker.handleSubmit)
-	mux.HandleFunc(submitPath+"/primary-goal/prepare", broker.handlePrepareSelected)
 	mux.HandleFunc(submitPath+"/workspace", broker.handleWorkspace)
 	mux.HandleFunc(submitPath+"/self", broker.handleSelf)
 	mux.HandleFunc(submitPath+"/cell", broker.handleResolveCell)
@@ -283,8 +281,13 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 
 	var req SubmitRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<20))
+	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
 		http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
+		return
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		http.Error(w, "invalid submit request", http.StatusBadRequest)
 		return
 	}
 
@@ -302,18 +305,6 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	selected := req.Start.GoalID != ""
-	if req.Descriptor != nil {
-		selected = req.Descriptor.Job.GoalID != ""
-	}
-	if selected && r.URL.Path != submitPath+"/primary-goal" {
-		writeSelectionError(w, jobdb.ErrPrimaryGoalSelectionUnsupported)
-		return
-	}
-	if r.URL.Path == submitPath+"/primary-goal" && req.Start.GoalID == "" && req.Descriptor == nil {
-		writeSelectionError(w, jobdb.ErrInvalidDependency)
-		return
-	}
 	resp, err := s.submit(r.Context(), req)
 	if err != nil {
 		writeSelectionError(w, err)
@@ -339,7 +330,7 @@ func (s *Server) authorized(r *http.Request) bool {
 }
 
 func (req SubmitRequest) validateSubmitterDependency() error {
-	if req.SubmitterDependency != nil && (req.Start.GoalID != "" || req.Descriptor != nil || req.prepare != nil) {
+	if req.SubmitterDependency != nil && (req.Descriptor != nil || req.prepare != nil) {
 		return fmt.Errorf("submitter_dependency is only supported for fresh child submissions")
 	}
 	return nil
@@ -349,8 +340,8 @@ func (s *Server) submit(ctx context.Context, req SubmitRequest) (SubmitResponse,
 	if err := req.validateSubmitterDependency(); err != nil {
 		return SubmitResponse{}, err
 	}
-	if req.Start.GoalID != "" && req.Descriptor == nil {
-		return SubmitResponse{}, jobdb.ErrPrimaryGoalSelectionUnsupported
+	if err := req.Start.ValidateIndependentSubmission(); err != nil {
+		return SubmitResponse{}, err
 	}
 	if s.submitter == nil {
 		return SubmitResponse{}, fmt.Errorf("submission unavailable for this invocation")
@@ -492,8 +483,8 @@ func submit(ctx context.Context, broker jobcontext.ChildJobBroker, req SubmitReq
 	if err := req.validateSubmitterDependency(); err != nil {
 		return SubmitResponse{}, err
 	}
-	if req.Start.GoalID != "" && req.Descriptor == nil {
-		return SubmitResponse{}, jobdb.ErrPrimaryGoalSelectionUnsupported
+	if err := req.Start.ValidateIndependentSubmission(); err != nil {
+		return SubmitResponse{}, err
 	}
 	endpoint := strings.TrimSpace(broker.Endpoint)
 	if endpoint == "" {
@@ -507,24 +498,19 @@ func submit(ctx context.Context, broker jobcontext.ChildJobBroker, req SubmitReq
 		return SubmitResponse{}, fmt.Errorf("child job broker endpoint must be http or https")
 	}
 
-	// A retained descriptor is selected even when a caller omits the redundant
-	// Start projection. Never put that envelope on an ignorable ordinary route.
 	if req.Descriptor != nil {
 		job, err := req.Descriptor.Request()
 		if err != nil {
 			return SubmitResponse{}, err
 		}
 
-		if req.Start.GoalID != "" && req.Start.GoalID != job.GoalID || req.Start.JobID != "" && req.Start.JobID != job.JobID || req.Start.TenantId != "" && req.Start.TenantId != job.TenantId {
+		if req.Start.JobID != "" && req.Start.JobID != job.JobID || req.Start.TenantId != "" && req.Start.TenantId != job.TenantId {
 			return SubmitResponse{}, jobdb.ErrExistingJobMismatch
 		}
-		req.Start.GoalID = job.GoalID
 		req.Start.JobID = job.JobID
 		req.Start.TenantId = job.TenantId
 	}
-	if req.Start.GoalID != "" {
-		endpoint += "/primary-goal"
-	} else if req.SubmitterDependency != nil {
+	if req.SubmitterDependency != nil {
 		endpoint = parsed.JoinPath(submitterDependencyPath).String()
 	}
 	body, err := json.Marshal(req)
@@ -542,7 +528,7 @@ func submit(ctx context.Context, broker jobcontext.ChildJobBroker, req SubmitReq
 	httpReq.Header.Set("Authorization", "Bearer "+broker.Token)
 	httpReq.Header.Set(sessionHeader, broker.SessionID)
 
-	if req.Start.GoalID != "" || req.SubmitterDependency != nil {
+	if req.SubmitterDependency != nil {
 		copyClient := *client
 		copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		client = &copyClient
@@ -566,15 +552,15 @@ func submit(ctx context.Context, broker jobcontext.ChildJobBroker, req SubmitReq
 		if req.SubmitterDependency != nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
 			return SubmitResponse{}, fmt.Errorf("child job broker redirect rejected for --submitter-dependency (HTTP %d)", resp.StatusCode)
 		}
-		return SubmitResponse{}, decodeSelectionError(resp.StatusCode, msg, req.Start.GoalID != "")
+		return SubmitResponse{}, decodeSelectionError(msg)
 	}
 	var out SubmitResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return SubmitResponse{}, fmt.Errorf("decode child job broker response: %w", err)
 	}
 	{
-		ref := jobref.Ref{TenantID: out.TenantID, JobID: out.JobID, GoalID: out.GoalID, Cell: out.Cell, CellID: out.CellID, CellRepo: out.CellRepo}
-		assertions := jobdb.SubmitJob{TenantId: req.Start.TenantId, JobID: req.Start.JobID, GoalID: req.Start.GoalID, Cell: req.Start.Cell, CellRepo: req.Start.CellRepo}
+		ref := jobref.Ref{TenantID: out.TenantID, JobID: out.JobID, Cell: out.Cell, CellID: out.CellID, CellRepo: out.CellRepo}
+		assertions := jobdb.SubmitJob{TenantId: req.Start.TenantId, JobID: req.Start.JobID, Cell: req.Start.Cell, CellRepo: req.Start.CellRepo}
 		if req.Descriptor != nil {
 			// Prepared requests have already frozen the workspace destination.
 			assertions = req.Descriptor.Job
@@ -586,13 +572,7 @@ func submit(ctx context.Context, broker jobcontext.ChildJobBroker, req SubmitReq
 			assertions.Cell = ""
 			assertions.CellRepo = ""
 		}
-		var validateErr error
-		if req.Start.GoalID != "" {
-			validateErr = ref.ValidateSelected(assertions)
-		} else {
-			validateErr = ref.ValidateSubmission(assertions)
-		}
-		if validateErr != nil {
+		if validateErr := ref.ValidateSubmission(assertions); validateErr != nil {
 			return SubmitResponse{}, validateErr
 		}
 	}

@@ -47,7 +47,7 @@ func (a *cliInspection) Download(_ context.Context, q jobinspect.Request) (io.Re
 
 func TestJobCLIUsesTaskHelperAndExactOutput(t *testing.T) {
 	api := &cliInspection{}
-	current := jobcontext.Current{TenantID: "tenant", JobID: "parent", GoalID: "goal"}
+	current := jobcontext.Current{TenantID: "tenant", JobID: "parent"}
 	s, e := childbroker.Start(jobinspect.WithAPI(context.Background(), api), childbroker.Options{Current: current, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, e)
 	defer s.Close()
@@ -113,7 +113,7 @@ func TestJobCLIUsesTaskHelperAndExactOutput(t *testing.T) {
 }
 
 func TestJobCLIRejectsMissingHelperAndPartialFile(t *testing.T) {
-	for k, v := range jobcontext.EnvForCurrent(jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal"}) {
+	for k, v := range jobcontext.EnvForCurrent(jobcontext.Current{TenantID: "tenant", JobID: "job"}) {
 		t.Setenv(k, v)
 	}
 	for _, k := range []string{jobcontext.ChildJobEndpointEnv, jobcontext.ChildJobTokenEnv, jobcontext.ChildJobSessionIDEnv} {
@@ -142,7 +142,7 @@ func TestJobInspectionHelpDescribesBackendPermissions(t *testing.T) {
 
 func TestJobEventsCLI(t *testing.T) {
 	api := &cliInspection{}
-	current := jobcontext.Current{TenantID: "tenant", JobID: "selected", GoalID: "goal"}
+	current := jobcontext.Current{TenantID: "tenant", JobID: "selected"}
 	server, err := childbroker.Start(jobinspect.WithAPI(context.Background(), api), childbroker.Options{Current: current, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()

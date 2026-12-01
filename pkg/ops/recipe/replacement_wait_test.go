@@ -128,6 +128,63 @@ func TestSupersessionCompleteSharedAndSettledTargets(t *testing.T) {
 	}
 }
 
+type fixedBindingWaiter struct {
+	fakeJobTool
+	binding jobdb.DependencyResolution
+	err     error
+}
+
+func (tool *fixedBindingWaiter) AwaitDependencies(...jobdb.Dependency) ([]jobdb.DependencyResolution, error) {
+	return []jobdb.DependencyResolution{tool.binding}, tool.err
+}
+
+func TestExactJobSupersessionRejectsMismatchedBinding(t *testing.T) {
+	tool := &fixedBindingWaiter{binding: jobdb.DependencyResolution{
+		Target: jobdb.DependencyTarget{JobID: "B"}, State: jobdb.DependencySatisfied, SatisfiedByJobID: "other",
+	}}
+	control := &replacementTestControl{}
+	deps := ops.NewOpDependenciesBuilder().WithJobTool(tool).WithWorkflowControl(control).Build()
+	wait := replacementWait{Batch: true, Slots: []replacementSlot{{Condition: jobdb.JobPrereqComplete, Path: []string{"A", "B"}}}}
+	require.ErrorContains(t, wait.run(deps, t.Context(), false), "invalid replacement dependency binding")
+	_, err := awaitChild(deps, t.Context(), StartedJob{JobID: "B"}, true)
+	require.ErrorContains(t, err, "missing dependency binding")
+	require.Empty(t, wait.Slots[0].Result)
+	require.Empty(t, control.reads)
+	require.Zero(t, control.jobResultCalls)
+}
+
+func TestExactJobSupersessionResultFailure(t *testing.T) {
+	failure := jobdb.GoalFailure{Code: "job_dependency_failed", JobID: "B", Message: "B did not succeed"}
+	failed := (jobdb.DependencyWaitInfo{State: jobdb.DependencyFailed, Failure: &failure}).Err()
+	tool := &fixedBindingWaiter{binding: jobdb.DependencyResolution{
+		Target: jobdb.DependencyTarget{JobID: "B"}, State: jobdb.DependencyFailed, Failure: &failure,
+	}, err: failed}
+	control := &replacementTestControl{}
+	control.jobResultFunc = func(_ context.Context, key jobdb.JobKey) (jobdb.JobData, error) {
+		require.Equal(t, "B", key.JobId)
+		return nil, fmt.Errorf("%w: B's task failed", jobdb.ErrJobFailed)
+	}
+	deps := ops.NewOpDependenciesBuilder().WithJobTool(tool).WithWorkflowControl(control).Build()
+	wait := replacementWait{Slots: []replacementSlot{{Condition: jobdb.JobPrereqSuccess, Path: []string{"A", "B"}}}}
+	err := wait.run(deps, t.Context(), false)
+	var typed interface{ NonRetryable() bool }
+	require.ErrorAs(t, err, &typed)
+	require.True(t, typed.NonRetryable())
+	var app *jobdb.AppError
+	require.ErrorAs(t, err, &app)
+	got := app.Payload.Attrs["_jobdb_dependency_failure"].(jobdb.GoalFailure)
+	require.Equal(t, "B", got.JobID)
+	require.Contains(t, got.Message, "B's task failed")
+	require.Equal(t, "B did not succeed", failure.Message)
+	require.Equal(t, 1, control.jobResultCalls)
+
+	tool.binding.Target = jobdb.DependencyTarget{JobID: "other"}
+	err = wait.run(deps, t.Context(), false)
+	require.ErrorIs(t, err, failed)
+	require.Equal(t, []string{"B"}, control.reads)
+	require.Equal(t, 1, control.jobResultCalls)
+}
+
 func TestSupersessionRejectsNonAdvancingContinuation(t *testing.T) {
 	const route = "recipe.await_result:" + replacementStep
 	state := replacementWait{Slots: []replacementSlot{{Condition: jobdb.JobPrereqSuccess, Path: []string{"A", "B"}}}}

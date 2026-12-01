@@ -66,7 +66,7 @@ func (r *savedWriterOracle) PutChapter(ctx context.Context, q jobdb.PutChapterRe
 func savedPointer(s string) *string { return &s }
 func savedCompilerRead(t *testing.T, ctx context.Context, api *jobinspect.Service, oracle *savedWriterOracle, q jobinspect.WorkspaceDiffRequest) *jobinspect.WorkspaceDiff {
 	t.Helper()
-	server, err := childbroker.Start(jobinspect.WithAPI(ctx, api), childbroker.Options{Current: jobcontext.Current{TenantID: api.Tenant, JobID: q.JobID, GoalID: "saved"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := childbroker.Start(jobinspect.WithAPI(ctx, api), childbroker.Options{Current: jobcontext.Current{TenantID: api.Tenant, JobID: q.JobID}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })

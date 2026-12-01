@@ -149,7 +149,7 @@ func TestInputHistoryHelperAuthenticationAndClaims(t *testing.T) {
 	probe := &inputProbe{payload: []byte{0, 255, 10}}
 	var factories atomic.Int32
 	ctx := jobinputs.WithFactory(context.Background(), func() (jobinputs.API, error) { factories.Add(1); return probe, nil })
-	server, e := Start(ctx, Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, e := Start(ctx, Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, e)
 	defer server.Close()
 	broker, _, e := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -216,7 +216,7 @@ func TestInputHistoryHelperFinalAuthority(t *testing.T) {
 	probe := &inputProbe{payload: []byte("abc")}
 	source := &completionSource{probe: probe}
 	probe.source = source
-	server, e := Start(jobinputs.WithFactory(context.Background(), func() (jobinputs.API, error) { return probe, nil }), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, e := Start(jobinputs.WithFactory(context.Background(), func() (jobinputs.API, error) { return probe, nil }), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, e)
 	defer server.Close()
 	broker, _, e := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })

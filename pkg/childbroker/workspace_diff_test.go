@@ -42,7 +42,7 @@ func TestWorkspaceDiffHelperDownloadErrorCompatibility(t *testing.T) {
 	} {
 		t.Run(failure.name, func(t *testing.T) {
 			api := &workspaceDownloadFailureAPI{failure: failure.err}
-			server, err := Start(jobinspect.WithAPI(context.Background(), api), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+			server, err := Start(jobinspect.WithAPI(context.Background(), api), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 			require.NoError(t, err)
 			defer server.Close()
 			broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -86,7 +86,7 @@ func TestWorkspaceDiffHelperI06I07I08M03E04E05(t *testing.T) {
 	fixture, err := workspacedifftest.Build(ctx, db, t.TempDir())
 	require.NoError(t, err)
 	service := &jobinspect.Service{Runtime: db, Tenant: fixture.Job.TenantId}
-	server, err := Start(jobinspect.WithAPI(ctx, service), Options{Current: jobcontext.Current{TenantID: fixture.Job.TenantId, JobID: fixture.Job.JobId, GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := Start(jobinspect.WithAPI(ctx, service), Options{Current: jobcontext.Current{TenantID: fixture.Job.TenantId, JobID: fixture.Job.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -178,7 +178,7 @@ func TestWorkspaceDiffHelperI06I07I08M03E04E05(t *testing.T) {
 	// A failure after the expected length must survive the existing exact-ref
 	// route and the helper's completion trailer.
 	fault := &workspaceCloseAPI{API: service}
-	failed, err := Start(jobinspect.WithAPI(ctx, fault), Options{Current: jobcontext.Current{TenantID: fixture.Job.TenantId, JobID: fixture.Job.JobId, GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	failed, err := Start(jobinspect.WithAPI(ctx, fault), Options{Current: jobcontext.Current{TenantID: fixture.Job.TenantId, JobID: fixture.Job.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer failed.Close()
 	b, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return failed.Env()[k] })
@@ -263,7 +263,7 @@ func TestWorkspaceDiffHelperI07E06CancellationDuringDownload(t *testing.T) {
 			lease, expire := context.WithCancelCause(ctx)
 			defer expire(nil)
 			api := &workspaceBlockedAPI{API: &jobinspect.Service{Runtime: db, Tenant: fixture.Job.TenantId}, entered: make(chan struct{}), closed: make(chan struct{})}
-			server, err := Start(jobinspect.WithAPI(lease, api), Options{Current: jobcontext.Current{TenantID: fixture.Job.TenantId, JobID: fixture.Job.JobId, GoalID: "saved"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+			server, err := Start(jobinspect.WithAPI(lease, api), Options{Current: jobcontext.Current{TenantID: fixture.Job.TenantId, JobID: fixture.Job.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 			require.NoError(t, err)
 			defer server.Close()
 			broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -332,7 +332,7 @@ func TestWorkspaceDiffHelperA01ExpiredAfterMetadata(t *testing.T) {
 	require.NoError(t, err)
 	rt := &workspaceExpiryRuntime{Runtime: db}
 	api := &workspaceExpiryAPI{Service: &jobinspect.Service{Runtime: rt, Tenant: f.Job.TenantId}, runtime: rt}
-	server, err := Start(jobinspect.WithAPI(ctx, api), Options{Current: jobcontext.Current{TenantID: f.Job.TenantId, JobID: f.Job.JobId, GoalID: "saved"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := Start(jobinspect.WithAPI(ctx, api), Options{Current: jobcontext.Current{TenantID: f.Job.TenantId, JobID: f.Job.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })

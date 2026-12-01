@@ -61,24 +61,22 @@ type ChildGroupStepState struct {
 }
 
 type ChildGroupChildRecord struct {
-	CellID      string                         `json:"cell_id,omitempty"`
-	CellRepo    string                         `json:"cell_repo,omitempty"`
-	TenantID    string                         `json:"tenant_id,omitempty"`
-	GoalFailure *jobdb.GoalFailure             `json:"goal_failure,omitempty"`
-	GoalID      string                         `json:"goal_id,omitempty"`
-	Result      ResultSource                   `json:"result"`
-	Wait        WaitPolicy                     `json:"wait,omitempty"`
-	Key         string                         `json:"key,omitempty"`
-	Index       int                            `json:"index,omitempty"`
-	Recipe      string                         `json:"recipe,omitempty"`
-	CellName    string                         `json:"cell_name,omitempty"`
-	Required    bool                           `json:"required"`
-	Status      string                         `json:"status,omitempty"`
-	JobID       string                         `json:"job_id,omitempty"`
-	Outputs     map[string]interface{}         `json:"outputs,omitempty"`
-	Artifacts   map[string]recipeartifacts.Ref `json:"artifacts,omitempty"`
-	Error       string                         `json:"error,omitempty"`
-	SkipReason  string                         `json:"skip_reason,omitempty"`
+	CellID     string                         `json:"cell_id,omitempty"`
+	CellRepo   string                         `json:"cell_repo,omitempty"`
+	TenantID   string                         `json:"tenant_id,omitempty"`
+	Result     ResultSource                   `json:"result"`
+	Wait       WaitPolicy                     `json:"wait,omitempty"`
+	Key        string                         `json:"key,omitempty"`
+	Index      int                            `json:"index,omitempty"`
+	Recipe     string                         `json:"recipe,omitempty"`
+	CellName   string                         `json:"cell_name,omitempty"`
+	Required   bool                           `json:"required"`
+	Status     string                         `json:"status,omitempty"`
+	JobID      string                         `json:"job_id,omitempty"`
+	Outputs    map[string]interface{}         `json:"outputs,omitempty"`
+	Artifacts  map[string]recipeartifacts.Ref `json:"artifacts,omitempty"`
+	Error      string                         `json:"error,omitempty"`
+	SkipReason string                         `json:"skip_reason,omitempty"`
 }
 
 type ChildGroupSummary struct {
@@ -95,23 +93,19 @@ type ChildGroupSummary struct {
 }
 
 type ChildGroupOutput struct {
-	ChildGoalIDs         []string                       `json:"child_goal_ids,omitempty"`
-	RequiredChildGoalIDs []string                       `json:"required_child_goal_ids,omitempty"`
-	OptionalChildGoalIDs []string                       `json:"optional_child_goal_ids,omitempty"`
-	FailedChildGoalIDs   []string                       `json:"failed_child_goal_ids,omitempty"`
-	Ok                   bool                           `json:"ok"`
-	Mode                 string                         `json:"mode,omitempty"`
-	ChildJobIDs          []string                       `json:"child_job_ids,omitempty"`
-	RequiredChildJobIDs  []string                       `json:"required_child_job_ids,omitempty"`
-	OptionalChildJobIDs  []string                       `json:"optional_child_job_ids,omitempty"`
-	FailedChildJobIDs    []string                       `json:"failed_child_job_ids,omitempty"`
-	Children             []ChildGroupChildRecord        `json:"children,omitempty"`
-	Summary              ChildGroupSummary              `json:"summary"`
-	Aggregate            map[string]interface{}         `json:"aggregate,omitempty"`
-	Warnings             []map[string]interface{}       `json:"warnings,omitempty"`
-	BlockingIssues       []map[string]interface{}       `json:"blocking_issues,omitempty"`
-	AggregateArtifact    string                         `json:"aggregate_artifact,omitempty"`
-	Artifacts            map[string]recipeartifacts.Ref `json:"artifacts,omitempty"`
+	Ok                  bool                           `json:"ok"`
+	Mode                string                         `json:"mode,omitempty"`
+	ChildJobIDs         []string                       `json:"child_job_ids,omitempty"`
+	RequiredChildJobIDs []string                       `json:"required_child_job_ids,omitempty"`
+	OptionalChildJobIDs []string                       `json:"optional_child_job_ids,omitempty"`
+	FailedChildJobIDs   []string                       `json:"failed_child_job_ids,omitempty"`
+	Children            []ChildGroupChildRecord        `json:"children,omitempty"`
+	Summary             ChildGroupSummary              `json:"summary"`
+	Aggregate           map[string]interface{}         `json:"aggregate,omitempty"`
+	Warnings            []map[string]interface{}       `json:"warnings,omitempty"`
+	BlockingIssues      []map[string]interface{}       `json:"blocking_issues,omitempty"`
+	AggregateArtifact   string                         `json:"aggregate_artifact,omitempty"`
+	Artifacts           map[string]recipeartifacts.Ref `json:"artifacts,omitempty"`
 }
 
 func getChildGroupOps() []ops.RegisterableOp {
@@ -267,7 +261,7 @@ func awaitChildGroup(deps ops.OpDependencies, ctx context.Context, state ChildGr
 		if child.Status != "started" {
 			continue
 		}
-		if err := wait.addSlot(deps, index, StartedJob{JobID: child.JobID, GoalID: child.GoalID, Wait: child.Wait}, false); err != nil {
+		if err := wait.addSlot(deps, index, StartedJob{JobID: child.JobID, Wait: child.Wait}, false); err != nil {
 			return state, err
 		}
 	}

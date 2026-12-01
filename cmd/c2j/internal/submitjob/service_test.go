@@ -248,7 +248,7 @@ outputs:
 		t.Fatalf("write recipe: %v", err)
 	}
 
-	current := jobcontext.Current{GoalID: "parent-goal",
+	current := jobcontext.Current{
 		TenantID:           "0",
 		JobID:              "parent-submitjob",
 		JobType:            starter.RecipeJobType,
@@ -338,7 +338,7 @@ func (s *submitjobCaptureSubmitter) SubmitJobRef(ctx context.Context, job jobdb.
 			return jobref.Ref{}, err
 		}
 	}
-	return jobref.Ref{Cell: cell.Cell, CellID: cell.CellID, CellRepo: cell.CellRepo, GoalID: "test-goal", TenantID: job.TenantId, JobID: s.last.JobID}, nil
+	return jobref.Ref{Cell: cell.Cell, CellID: cell.CellID, CellRepo: cell.CellRepo, TenantID: job.TenantId, JobID: s.last.JobID}, nil
 }
 
 func TestLoadInputsAddsPromptField(t *testing.T) {

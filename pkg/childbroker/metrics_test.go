@@ -39,7 +39,7 @@ func TestMetricsHelperAuthenticationExactnessAndIncompleteHistory(t *testing.T) 
 	}}}
 	execution, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	server, err := Start(jobinspect.WithAPI(execution, p), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "current", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := Start(jobinspect.WithAPI(execution, p), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "current"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	b, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })

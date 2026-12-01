@@ -2,17 +2,19 @@ package story_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	"github.com/colony-2/c2j/pkg/jobdbschema"
 	"github.com/colony-2/c2j/pkg/jobref"
 	"github.com/colony-2/c2j/pkg/jobrestart"
 	restartservice "github.com/colony-2/c2j/pkg/jobrestart/service"
 	coreops "github.com/colony-2/c2j/pkg/ops"
 	coretask "github.com/colony-2/c2j/pkg/task"
-	"io"
-	"sync/atomic"
-	"testing"
-	"time"
 
 	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/pkg/hookpolicy"
@@ -133,7 +135,6 @@ outputs:
 				req := story.RestartRecipeJobRequest{ProjectID: "submission", JobID: handle.JobKey.JobId, ScopeID: st.RestartScopes[0].ScopeID, RequestID: uuid.NewString()}
 				restarted, err := svc.RestartRecipeJob(ctx, req)
 				require.NoError(t, err)
-				require.Empty(t, restarted.GoalID, "current DTOs omit live goal identity")
 				key := jobdb.JobKey{TenantId: restarted.TenantID, JobId: restarted.JobID}
 				require.NotEqual(t, handle.JobKey, key)
 				independent, err := rt.GetJob(ctx, key)
@@ -363,33 +364,36 @@ outputs:
 						}
 						// All setup and recipe operations must run again at the destination.
 						cellCalls, policyCalls, probeCalls := cell.calls.Load(), policy.calls.Load(), probe.calls.Load()
-						restart := func(requestID, goal string) (jobdb.JobKey, error) {
+						restart := func(requestID string) (jobdb.JobKey, error) {
 							if path == "story" {
 								req := story.RestartRecipeJobRequest{ProjectID: key.TenantId, JobID: key.JobId, ScopeID: selectBy.Scope, ChapterOrdinal: selectBy.Chapter, RequestID: requestID}
-								req.Goal.Mode = goal
 								result, err := svc.RestartRecipeJob(ctx, req)
 								if err != nil {
 									return jobdb.JobKey{}, err
 								}
 								return jobdb.JobKey{TenantId: result.TenantID, JobId: result.JobID}, nil
 							}
-							result, err := api.Restart(ctx, jobrestart.Request{Operation: "submit", JobID: key.JobId, Selector: selectBy, RequestID: requestID, Goal: goal})
+							result, err := api.Restart(ctx, jobrestart.Request{Operation: "submit", JobID: key.JobId, Selector: selectBy, RequestID: requestID})
 							if err != nil {
 								return jobdb.JobKey{}, err
 							}
 							return result.Ref.Key(), nil
 						}
 						submissions := history.submissions
-						_, err = restart("inadmissible-continuation", "continue")
-						require.ErrorContains(t, err, "unsupported")
+						if path == "story" {
+							for _, obsolete := range []string{`{"goal":{"mode":"continue"}}`, `{"Goal":{"mode":"new"}}`, `{"goal":null}`} {
+								var request story.RestartRecipeJobRequest
+								require.ErrorContains(t, json.Unmarshal([]byte(obsolete), &request), "goal options are unsupported")
+							}
+						}
 						require.Equal(t, submissions, history.submissions, "retired sharing must reject before native submission")
-						destination, err := restart("accepted-restart", "")
+						destination, err := restart("accepted-restart")
 						require.NoError(t, err)
 						require.NotEqual(t, key, destination)
 						destinationInfo, err := rt.GetJob(ctx, destination)
 						require.NoError(t, err)
 						require.NotEqual(t, beforeInfo.GoalID, destinationInfo.GoalID)
-						again, err := restart("accepted-restart", "new")
+						again, err := restart("accepted-restart")
 						require.NoError(t, err)
 						require.Equal(t, destination, again)
 						retained, err := rt.ListChapters(ctx, jobdb.ListChaptersRequest{JobKey: destination})
@@ -414,10 +418,10 @@ outputs:
 						require.EqualValues(t, 1, freshRun.Execution[0].Ordinal)
 						require.Equal(t, "header", freshRun.Execution[0].Record.Kind)
 						require.Greater(t, len(freshRun.Execution), 1)
-						again, err = restart("accepted-restart", "new")
+						again, err = restart("accepted-restart")
 						require.NoError(t, err)
 						require.Equal(t, destination, again, "receipt replay survives completed execution")
-						again, err = restart("accepted-restart", "")
+						again, err = restart("accepted-restart")
 						require.NoError(t, err)
 						require.Equal(t, destination, again, "both independent aliases replay the original receipt after execution")
 						after, err := rt.ListChapters(ctx, jobdb.ListChaptersRequest{JobKey: key})

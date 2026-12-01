@@ -371,16 +371,12 @@ outputs: {}
 	require.NoError(t, err)
 	selected := p.Entries[0].Locator.Restart
 	restartRequest := story.RestartRecipeJobRequest{ProjectID: "history", JobID: h.JobKey.JobId, ScopeID: selected.ScopeID, RequestID: "history-restart"}
-	// This history test keeps the original input session live. Its independent
-	// restart therefore needs a new goal under JobDB's atomic admission rule.
-	restartRequest.Goal.Mode = "new"
 	conflictingOrdinal := int64(0)
 	restartRequest.ChapterOrdinal = &conflictingOrdinal
 	_, err = restartService.RestartRecipeJob(ctx, restartRequest)
 	require.Error(t, err, "existing selector validation remains authoritative")
 	restartRequest.ChapterOrdinal = nil
 	// Keep the source actionable while the independent restart remains queued.
-	restartRequest.Goal.Mode = "new"
 	restartResult, err := restartService.RestartRecipeJob(ctx, restartRequest)
 	require.NoError(t, err)
 	require.NotEqual(t, h.JobKey.JobId, restartResult.JobID)

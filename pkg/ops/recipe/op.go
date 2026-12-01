@@ -53,7 +53,7 @@ type ResultInput struct {
 }
 
 func (in ResultInput) started() (StartedJob, error) {
-	if in.Target.Goal != "" || in.Target.Job == "" {
+	if in.Target.retired || in.Target.Job == "" {
 		return StartedJob{}, fmt.Errorf("target.job is required; goal targets are unsupported")
 	}
 	return StartedJob{Target: in.Target, Wait: in.Wait}, nil
@@ -65,7 +65,6 @@ type StartedJob struct {
 	CellRepo string        `json:"cell_repo,omitempty"`
 	Result   *ResultSource `json:"result,omitempty"`
 	JobID    string        `json:"job_id"`
-	GoalID   string        `json:"goal_id,omitempty"`
 	TenantID string        `json:"tenant_id"`
 	Target   WaitTarget    `json:"target,omitempty"`
 	Wait     WaitPolicy    `json:"wait,omitempty"`
@@ -83,10 +82,9 @@ type MultipleRecipeOutput struct {
 }
 
 type StartedJobs struct {
-	GoalIDs []string     `json:"goal_ids,omitempty"`
-	Items   []StartedJob `json:"items"`
-	Wait    WaitPolicy   `json:"wait,omitempty"`
-	JobIDs  []string     `json:"job_ids"`
+	Items  []StartedJob `json:"items"`
+	Wait   WaitPolicy   `json:"wait,omitempty"`
+	JobIDs []string     `json:"job_ids"`
 }
 
 func GetOps() []ops.RegisterableOp {
@@ -183,7 +181,7 @@ func getRecipeOutput(deps ops.OpDependencies, ctx context.Context, input Started
 	if deps == nil || deps.JobTool() == nil || deps.WorkflowControl() == nil {
 		return zero, fmt.Errorf("result collection requires job tool and workflow control")
 	}
-	if input.Target.Goal != "" {
+	if input.Target.retired {
 		return zero, fmt.Errorf("goal targets are unsupported; use target.job")
 	}
 	if _, err := input.Wait.normalized(true); err != nil {

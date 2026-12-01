@@ -27,10 +27,7 @@ type AwaitResultSoftInput struct {
 }
 
 type ChildStatusOutput struct {
-	GoalID                    string                         `json:"goal_id,omitempty"`
-	GoalState                 jobdb.GoalState                `json:"goal_state,omitempty"`
 	Result                    ResultSource                   `json:"result"`
-	GoalFailure               *jobdb.GoalFailure             `json:"goal_failure,omitempty"`
 	JobID                     string                         `json:"job_id"`
 	Terminal                  bool                           `json:"terminal"`
 	Status                    string                         `json:"status"`
@@ -48,7 +45,7 @@ func awaitResultSoft(deps ops.OpDependencies, ctx context.Context, input AwaitRe
 	if deps == nil || deps.JobTool() == nil || deps.WorkflowControl() == nil {
 		return ChildStatusOutput{}, fmt.Errorf("wait requires job tool and workflow control")
 	}
-	if input.Target.Goal != "" {
+	if input.Target.retired {
 		return ChildStatusOutput{}, fmt.Errorf("goal targets are unsupported; use target.job")
 	}
 	policy, err := input.Wait.normalized(false)

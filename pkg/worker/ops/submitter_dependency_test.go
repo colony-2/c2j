@@ -35,7 +35,6 @@ func TestSubmitterDependencyCollection(t *testing.T) {
 			jobs, err := collectStartedJobs(context.Background(), lister, jobcontext.Current{TenantID: "t", JobID: "parent", InvocationHash: "launch"})
 			require.NoError(t, err)
 			require.Equal(t, []string{"child"}, jobs.JobIDs)
-			require.Empty(t, jobs.GoalIDs)
 			require.Len(t, jobs.Items, 1)
 			raw, err := json.Marshal(jobs.Items[0])
 			require.NoError(t, err)

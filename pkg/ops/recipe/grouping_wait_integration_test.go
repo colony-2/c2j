@@ -90,7 +90,7 @@ func TestGroupedWaitsRepairCancellationAndSharedResults(t *testing.T) {
 				require.Equal(t, a, b)
 				policy, err := (WaitPolicy{}).forSubmission(true, true)
 				require.NoError(t, err)
-				input := StartedJob{TenantID: a.TenantID, JobID: a.JobID, GoalID: a.GoalID, Wait: policy}
+				input := StartedJob{TenantID: a.TenantID, JobID: a.JobID, Wait: policy}
 				consumer := wf.ExecutionWorker{JobType: "consumer", Execute: func(c wf.ExecutionContext, _ jobdb.JobData) (jobdb.JobData, error) {
 					return c.DoTask(wf.TaskCall{Site: "wait", TaskType: "grouped-wait", ContractVersion: 1, Command: []byte(`{}`)}, func(context.Context) (jobdb.TaskData, error) { return jobdb.NewTaskData(nil) })
 				}}
@@ -114,7 +114,7 @@ func TestGroupedWaitsRepairCancellationAndSharedResults(t *testing.T) {
 					}
 					parents, tasks = append(parents, h), append(tasks, w)
 				}
-				legacyJSON, err := json.Marshal(map[string]any{"job_id": a.JobID, "goal_id": a.GoalID, "wait": map[string]any{"on": "job", "condition": "success"}})
+				legacyJSON, err := json.Marshal(map[string]any{"job_id": a.JobID, "goal_id": "historical-goal", "wait": map[string]any{"on": "job", "condition": "success"}})
 				require.NoError(t, err)
 				legacyConsumer := wf.ExecutionWorker{JobType: "consumer", Execute: func(c wf.ExecutionContext, _ jobdb.JobData) (jobdb.JobData, error) {
 					return c.DoTask(wf.TaskCall{Site: "wait", TaskType: "grouped-wait", ContractVersion: 1, Command: []byte(`{}`)}, func(context.Context) (jobdb.TaskData, error) { return jobdb.NewTaskData(json.RawMessage(legacyJSON)) })
@@ -185,7 +185,7 @@ func TestGroupedWaitsRepairCancellationAndSharedResults(t *testing.T) {
 				}
 				require.Equal(t, wf.JobRunCompleted, run(parents[2].JobKey, consumer, tasks[2]).Status, "terminal completion does not require success")
 				if outcome != "success" {
-					repair, err := rt.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", Cell: "test", JobType: "recipe", JobID: "repair", GoalID: a.GoalID, Data: jobdb.NewTaskDataOrPanic(nil)}})
+					repair, err := rt.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", Cell: "test", JobType: "recipe", JobID: "repair", Data: jobdb.NewTaskDataOrPanic(nil)}})
 					require.NoError(t, err)
 					require.Equal(t, wf.JobRunCompleted, run(repair.JobKey, producer).Status)
 				}

@@ -20,11 +20,6 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", 401)
 		return
 	}
-	api := jobrestart.FromContext(s.executionContext)
-	if api == nil {
-		http.Error(w, "restart history/replay/submission capability unavailable; upgrade the worker and CLI together", 501)
-		return
-	}
 	var q jobrestart.Request
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
 	d.DisallowUnknownFields()
@@ -39,6 +34,11 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := jobrestart.ValidatePatch(q.Patch); err != nil {
 		http.Error(w, err.Error(), 400)
+		return
+	}
+	api := jobrestart.FromContext(s.executionContext)
+	if api == nil {
+		http.Error(w, "restart history/replay/submission capability unavailable; upgrade the worker and CLI together", 501)
 		return
 	}
 	ctx, cancel := context.WithCancel(s.executionContext)

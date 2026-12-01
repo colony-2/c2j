@@ -38,7 +38,7 @@ func TestJobShowPersistedCancellationMessage(t *testing.T) {
 		require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: h.JobKey, Reason: reason}))
 		for _, route := range []string{"standalone", "task-helper"} {
 			t.Run(route+"/"+h.JobKey.JobId, func(t *testing.T) {
-				current := jobcontext.Current{TenantID: "tenant", JobID: h.JobKey.JobId, GoalID: h.GoalID}
+				current := jobcontext.Current{TenantID: "tenant", JobID: h.JobKey.JobId}
 				for key := range jobcontext.EnvForCurrent(current) {
 					t.Setenv(key, "")
 				}

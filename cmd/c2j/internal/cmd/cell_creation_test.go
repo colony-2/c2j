@@ -22,7 +22,7 @@ func TestCellCreateInsideTaskUsesBroker(t *testing.T) {
 	defer cancel()
 	rt := toy.New(toy.WithProjects(jobdbcelltest.UnrestrictedProjects{}))
 	access := permissions.NewAccess(ctx, permissions.JobDB{Cells: permissions.CellPermissions{Create: true, CellNames: []string{"reports"}}}, nil, nil, rt.CreateCell)
-	current := jobcontext.Current{TenantID: "task-tenant", JobID: "parent", GoalID: "goal"}
+	current := jobcontext.Current{TenantID: "task-tenant", JobID: "parent"}
 	broker, err := childbroker.Start(permissions.WithAccess(ctx, access), childbroker.Options{Current: current, Self: func() selfinfo.Info { return selfinfo.Unknown("test") }})
 	require.NoError(t, err)
 	defer broker.Close()

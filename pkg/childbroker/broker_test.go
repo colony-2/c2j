@@ -24,7 +24,7 @@ func TestBrokerInheritsClearAndRejectsForgedProfile(t *testing.T) {
 	defer scope.Close()
 	ctx := gitprofile.WithScope(celltest.Context(context.Background()), scope)
 	submitter := &captureSubmitter{}
-	broker, err := Start(ctx, Options{Current: jobcontext.Current{GoalID: "parent-goal", TenantID: "tenant", JobID: "parent"}, Submitter: submitter})
+	broker, err := Start(ctx, Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "parent"}, Submitter: submitter})
 	require.NoError(t, err)
 	defer broker.Close()
 	var socket string
@@ -52,7 +52,7 @@ func TestBrokerSubmitUsesLeaseSubmitterAndOverridesParent(t *testing.T) {
 
 	submitter := &captureSubmitter{}
 	broker, err := Start(ctx, Options{
-		Current: jobcontext.Current{GoalID: "parent-goal",
+		Current: jobcontext.Current{
 			TenantID:           "tenant",
 			JobID:              "parent",
 			JobType:            starter.RecipeJobType,
@@ -134,7 +134,7 @@ func TestBrokerRejectsCrossTenantSubmit(t *testing.T) {
 	defer cancel()
 
 	broker, err := Start(ctx, Options{
-		Current:   jobcontext.Current{GoalID: "parent-goal", TenantID: "tenant", JobID: "parent"},
+		Current:   jobcontext.Current{TenantID: "tenant", JobID: "parent"},
 		Submitter: &captureSubmitter{},
 	})
 	if err != nil {
@@ -159,7 +159,7 @@ func TestBrokerSubmitReturnsAssignedJobIDWhenStartOmitsJobID(t *testing.T) {
 
 	submitter := &captureSubmitter{}
 	broker, err := Start(ctx, Options{
-		Current: jobcontext.Current{GoalID: "parent-goal",
+		Current: jobcontext.Current{
 			TenantID:       "tenant",
 			JobID:          "parent",
 			InvocationHash: "hash-1",
@@ -219,5 +219,5 @@ func (s *captureSubmitter) SubmitJobRef(_ context.Context, job jobdb.SubmitJob) 
 		jobID = "captured-child"
 	}
 	s.lastKey = jobdb.JobKey{TenantId: job.TenantId, JobId: jobID}
-	return jobref.Ref{Cell: job.Cell, CellID: "cell-" + job.Cell, CellRepo: job.CellRepo, TenantID: s.lastKey.TenantId, JobID: s.lastKey.JobId, GoalID: "goal-" + s.lastKey.JobId}, nil
+	return jobref.Ref{Cell: job.Cell, CellID: "cell-" + job.Cell, CellRepo: job.CellRepo, TenantID: s.lastKey.TenantId, JobID: s.lastKey.JobId}, nil
 }

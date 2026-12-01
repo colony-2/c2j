@@ -46,7 +46,6 @@ func newRootCmd(info buildinfo.Info) *cobra.Command {
 	root.AddCommand(newReadyCmd())
 	root.AddCommand(newListCmd())
 	root.AddCommand(newJobCmd())
-	root.AddCommand(newGoalsCmd())
 	root.AddCommand(newRestartCmd())
 	root.AddCommand(newDeleteCmd())
 	root.AddCommand(newTestCmd())

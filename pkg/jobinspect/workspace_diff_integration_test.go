@@ -47,7 +47,7 @@ func TestWorkspaceDiffNativeS01S03S05S10I01I02I03I06(t *testing.T) {
 			require.NoError(t, err)
 			guard := &changestest.ReadOnlyRuntime{ConsumerRuntime: rt}
 			service := &jobinspect.Service{Runtime: guard, Tenant: f.Job.TenantId}
-			server, err := childbroker.Start(jobinspect.WithAPI(ctx, service), childbroker.Options{Current: jobcontext.Current{TenantID: f.Job.TenantId, JobID: f.Job.JobId, GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+			server, err := childbroker.Start(jobinspect.WithAPI(ctx, service), childbroker.Options{Current: jobcontext.Current{TenantID: f.Job.TenantId, JobID: f.Job.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 			require.NoError(t, err)
 			defer server.Close()
 			broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -140,7 +140,7 @@ func TestWorkspaceDiffNativeS01S03S05S10I01I02I03I06(t *testing.T) {
 
 func savedHelper(t *testing.T, ctx context.Context, service *jobinspect.Service, id string) childbroker.JobClient {
 	t.Helper()
-	server, err := childbroker.Start(jobinspect.WithAPI(ctx, service), childbroker.Options{Current: jobcontext.Current{TenantID: service.Tenant, JobID: id, GoalID: "saved"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := childbroker.Start(jobinspect.WithAPI(ctx, service), childbroker.Options{Current: jobcontext.Current{TenantID: service.Tenant, JobID: id}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -150,7 +150,7 @@ func savedHelper(t *testing.T, ctx context.Context, service *jobinspect.Service,
 
 func savedCLIReader(t *testing.T, ctx context.Context, service *jobinspect.Service, id string) workspacedifftest.CLI {
 	t.Helper()
-	server, err := childbroker.Start(jobinspect.WithAPI(ctx, service), childbroker.Options{Current: jobcontext.Current{TenantID: service.Tenant, JobID: id, GoalID: "saved"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := childbroker.Start(jobinspect.WithAPI(ctx, service), childbroker.Options{Current: jobcontext.Current{TenantID: service.Tenant, JobID: id}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	return workspacedifftest.CLI{Binary: workspacedifftest.PrepareCLI(t), Env: server.Env()}

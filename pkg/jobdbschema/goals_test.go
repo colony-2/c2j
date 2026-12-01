@@ -34,7 +34,6 @@ func TestSubmitReferencePreservesIdentityWithoutRead(t *testing.T) {
 	celltest.Create(t, engine, request.TenantId, request.Cell, request.CellRepo)
 	first, err := engine.SubmitJobRef(celltest.Context(context.Background()), request)
 	require.NoError(t, err)
-	require.NotEmpty(t, first.GoalID)
 	require.Equal(t, "stable-child", first.JobID)
 	require.Equal(t, "t", first.TenantID)
 	celltest.Create(t, engine, request.TenantId, request.Cell, request.CellRepo)
@@ -93,15 +92,6 @@ func (r onlyListDependencyWaits) ListDependencyWaits(ctx context.Context, req jo
 	return r.call(ctx, req)
 }
 
-func TestExactJobFacadeRejectsLiveGoals(t *testing.T) {
-	engine := WorkflowEngine{}
-	_, err := engine.GetGoal(context.Background(), jobdb.GoalKey{})
-	require.ErrorContains(t, err, "unsupported")
-	_, err = engine.ListGoals(context.Background(), jobdb.ListGoalsRequest{})
-	require.ErrorContains(t, err, "unsupported")
-	_, err = engine.FailGoal(context.Background(), jobdb.FailGoalRequest{})
-	require.ErrorContains(t, err, "unsupported")
-}
 func TestHistoricalWaitForwardingIndividualCapabilities(t *testing.T) {
 	ctx := context.WithValue(context.Background(), struct{}{}, "preserve context")
 	base := goalSchemaOnly{}
@@ -129,7 +119,7 @@ func TestHistoricalWaitForwardingIndividualCapabilities(t *testing.T) {
 		require.Same(t, backendError, err)
 		require.Equal(t, 2, calls)
 		_, err = (WorkflowEngine{Registry: base}).GetDependencyWait(ctx, req)
-		require.EqualError(t, err, "goal runtime unavailable")
+		require.EqualError(t, err, "dependency wait lookup unavailable")
 	})
 	t.Run("ListDependencyWaits", func(t *testing.T) {
 		req := jobdb.ListDependencyWaitsRequest{TenantId: "t", ConsumerJobID: "consumer"}
@@ -154,7 +144,7 @@ func TestHistoricalWaitForwardingIndividualCapabilities(t *testing.T) {
 		require.Same(t, backendError, err)
 		require.Equal(t, 2, calls)
 		_, err = (WorkflowEngine{Registry: base}).ListDependencyWaits(ctx, req)
-		require.EqualError(t, err, "goal runtime unavailable")
+		require.EqualError(t, err, "dependency wait history unavailable")
 	})
 
 }

@@ -33,7 +33,6 @@ type Execution struct {
 	Source             string             `json:"source"`
 	ReasonCode         string             `json:"reason_code,omitempty"`
 	TenantID           *string            `json:"tenant_id"`
-	GoalID             *string            `json:"goal_id,omitempty"`
 	JobID              *string            `json:"job_id"`
 	JobType            *string            `json:"job_type"`
 	TaskID             *string            `json:"task_id"`

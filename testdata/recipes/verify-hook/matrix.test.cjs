@@ -2,6 +2,10 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { delimiter, join } = require('node:path');
 const { compiler, recipe, recipejob, heavy, plan, goTestArgs, verifier } = require('../../../.c2/recipes/hooks/build/verify-matrix.cjs');
 const noTests = 'github.com/colony-2/c2j/pkg/no-tests';
 const packages = [compiler, recipe, recipejob, noTests];
@@ -45,6 +49,63 @@ test('Go invocation keeps integration flags and applies the selected package tim
     assert.deepEqual(goTestArgs(selection, '35m'), [...common, '-timeout=35m', ...selection.flags, ...selection.packages]);
   }
   assert.throws(() => goTestArgs(plan('all', packages)), /Invalid Go test package timeout/);
+});
+
+test('the native compiler runner forwards 45m and rejects invalid timeouts before starting tests', context => {
+  const directory = mkdtempSync(join(tmpdir(), 'verify-timeout-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, 'go'), `#!/usr/bin/env node
+const { writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === 'list') {
+  console.log(${JSON.stringify(packages)}.join('\\n'));
+} else if (args.includes('-list')) {
+  console.log(${JSON.stringify(registered)}.join('\\n'));
+} else if (args[0] === 'test' && args.includes('-json')) {
+  writeFileSync(process.env.VERIFY_GO_ARGS, JSON.stringify(args));
+  const include = args.indexOf('-run');
+  const exclude = args.indexOf('-skip');
+  const pattern = new RegExp(args[(include >= 0 ? include : exclude) + 1]);
+  const Package = args.at(-1);
+  const emit = (Action, Test) => console.log(JSON.stringify({ Action, Package, Test }));
+  emit('start');
+  for (const name of ${JSON.stringify(registered)}) {
+    if (pattern.test(name) !== (include >= 0)) continue;
+    emit('run', name);
+    emit('pass', name);
+  }
+  emit('pass');
+} else {
+  process.exitCode = 1;
+}
+`, { mode: 0o700 });
+
+  const runner = require.resolve('../../../.c2/recipes/hooks/build/verify-matrix.cjs');
+  function run(shard, timeout) {
+    const argsFile = join(directory, `${shard}-${timeout}.json`);
+    const env = { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH}`,
+      TEST_SHARD: shard, TEST_GO_TIMEOUT: timeout, VERIFY_GO_ARGS: argsFile };
+    const result = spawnSync(process.execPath, [runner], { env, encoding: 'utf8', timeout: 10_000 });
+    assert.ifError(result.error);
+    return { ...result, argsFile };
+  }
+
+  for (const [shard, filter] of [['heavy', '-run'], ['complement', '-skip']]) {
+    const accepted = run(shard, '45m');
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.match(accepted.stdout, /Go test package timeout: 45m/);
+    assert.deepEqual(JSON.parse(readFileSync(accepted.argsFile, 'utf8')), [
+      'test', '-count=1', '-json', '-tags=integration', '-p', '2', '-timeout=45m',
+      filter, `^(${heavy.join('|')})$`, compiler,
+    ]);
+
+    for (const timeout of ['', '60m', 'invalid']) {
+      const rejected = run(shard, timeout);
+      assert.equal(rejected.status, 1);
+      assert.match(rejected.stderr, /Invalid Go test package timeout:/);
+      assert.equal(existsSync(rejected.argsFile), false);
+    }
+  }
 });
 
 function evidence(mode, witness = launch) {

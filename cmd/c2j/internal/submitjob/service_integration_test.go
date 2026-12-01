@@ -5,14 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/colony-2/c2j/pkg/cellref"
-	"github.com/colony-2/c2j/pkg/childbroker"
-	"github.com/colony-2/c2j/pkg/jobcontext"
-	"github.com/colony-2/c2j/pkg/jobdbschema"
-	"github.com/colony-2/c2j/pkg/jobref"
-	"github.com/colony-2/c2j/pkg/recipejob"
-	"github.com/colony-2/c2j/pkg/starter"
-	"github.com/stretchr/testify/require"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +14,15 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/colony-2/c2j/pkg/cellref"
+	"github.com/colony-2/c2j/pkg/childbroker"
+	"github.com/colony-2/c2j/pkg/jobcontext"
+	"github.com/colony-2/c2j/pkg/jobdbschema"
+	"github.com/colony-2/c2j/pkg/jobref"
+	"github.com/colony-2/c2j/pkg/recipejob"
+	"github.com/colony-2/c2j/pkg/starter"
+	"github.com/stretchr/testify/require"
 
 	"github.com/colony-2/c2j/cmd/c2j/internal/defaults"
 	"github.com/colony-2/c2j/cmd/c2j/internal/runjob"
@@ -1226,7 +1227,7 @@ func TestRun_BrokerSubmissionAndConfiguredImmediateExecution(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, lease)
 	require.NoError(t, jobdbschema.Register(ctx, rt, "broker-run"))
-	current := jobcontext.Current{TenantID: "broker-run", GoalID: parent.GoalID, JobID: "parent", InvocationHash: "parent-invocation"}
+	current := jobcontext.Current{TenantID: "broker-run", JobID: "parent", InvocationHash: "parent-invocation"}
 	broker, err := childbroker.Start(ctx, childbroker.Options{Current: current, Submitter: waitLeaseSubmitter{lease}})
 	require.NoError(t, err)
 	defer broker.Close()

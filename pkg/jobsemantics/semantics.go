@@ -51,11 +51,11 @@ func CheckOperation(version int, op string, inputs map[string]any, resolved bool
 	fail := func(reason string) error {
 		return fmt.Errorf("%s (job_semantics_version %d): %s; select an exact job with wait.on: job, or explicitly prepare a new version 2 job", op, version, reason)
 	}
-	if goal, ok := inputs["goal_id"]; ok && goal != nil && goal != "" {
+	if _, ok := inputs["goal_id"]; ok {
 		return fail("goal selection is unsupported")
 	}
 	if target, ok := inputs["target"].(map[string]any); ok {
-		if goal, ok := target["goal"]; ok && goal != nil && goal != "" {
+		if _, ok := target["goal"]; ok {
 			return fail("goal targets are unsupported")
 		}
 	}

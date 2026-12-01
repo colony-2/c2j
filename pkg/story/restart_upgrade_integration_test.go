@@ -103,7 +103,6 @@ func TestRestartPreFixCompletedJobCompatibility(t *testing.T) {
 			require.Equal(t, json.Number("0"), inspected.Visible["inputs"].(map[string]any)["count"])
 			require.Zero(t, f.task.calls.Load(), "reading old history must not execute tasks")
 			req := story.RestartRecipeJobRequest{ProjectID: f.key.TenantId, JobID: f.key.JobId, ChapterOrdinal: target, RequestID: uuid.NewString()}
-			req.Goal.Mode = "new"
 			restarted, err := f.service.RestartRecipeJob(f.ctx, req)
 			require.NoError(t, err)
 			key := jobdb.JobKey{TenantId: restarted.TenantID, JobId: restarted.JobID}
@@ -161,7 +160,6 @@ func TestRestartPreFixInProgressJobCompatibility(t *testing.T) {
 			require.Zero(t, f.task.calls.Load())
 			require.NotEmpty(t, ops[1].RestartScopeID)
 			req := story.RestartRecipeJobRequest{ProjectID: f.key.TenantId, JobID: f.key.JobId, ScopeID: ops[1].RestartScopeID, RequestID: uuid.NewString()}
-			req.Goal.Mode = "new"
 			restarted, err := f.service.RestartRecipeJob(f.ctx, req)
 			require.NoError(t, err)
 			key := jobdb.JobKey{TenantId: restarted.TenantID, JobId: restarted.JobID}

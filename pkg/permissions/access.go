@@ -217,6 +217,9 @@ func (a *Access) StartOrAppend(ctx context.Context, req jobdb.StartOrAppendJob) 
 	return a.appendJob(call, req)
 }
 func (a *Access) Restart(ctx context.Context, req jobdb.SubmitRestartJobRequest) (result jobref.Ref, err error) {
+	if req.Job.ShareGoal {
+		return jobref.Ref{}, jobdb.ErrJobGoalSemanticsUnsupported
+	}
 	finish, err := dispatchtest.Begin(a.Context(), dispatchtest.Attempt{Kind: "native", Name: "restart_job", Cell: req.Job.Cell})
 	if err != nil {
 		return result, err

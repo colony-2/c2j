@@ -38,7 +38,6 @@ type Request struct {
 	JobID     string             `json:"job_id"`
 	Selector  Selector           `json:"selector"`
 	Patch     *task.ContextPatch `json:"patch,omitempty"`
-	Goal      string             `json:"goal,omitempty"`
 	RequestID string             `json:"request_id,omitempty"`
 }
 

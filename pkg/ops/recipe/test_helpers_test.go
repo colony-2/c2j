@@ -56,12 +56,12 @@ func (f *fakeWorkflowControl) StartJob(ctx context.Context, req workflowctl.Star
 		return jobref.Ref{}, f.startErrs[idx]
 	}
 	if idx < len(f.startKeys) {
-		return jobref.Ref{TenantID: f.startKeys[idx].TenantId, JobID: f.startKeys[idx].JobId, GoalID: "goal-" + f.startKeys[idx].JobId}, nil
+		return jobref.Ref{TenantID: f.startKeys[idx].TenantId, JobID: f.startKeys[idx].JobId}, nil
 	}
 	if req.JobID != "" {
-		return jobref.Ref{TenantID: req.TenantId, JobID: req.JobID, GoalID: "goal-" + req.JobID}, nil
+		return jobref.Ref{TenantID: req.TenantId, JobID: req.JobID}, nil
 	}
-	return jobref.Ref{TenantID: req.TenantId, JobID: fmt.Sprintf("job-%d", idx), GoalID: fmt.Sprintf("goal-job-%d", idx)}, nil
+	return jobref.Ref{TenantID: req.TenantId, JobID: fmt.Sprintf("job-%d", idx)}, nil
 }
 
 func (f *fakeWorkflowControl) Cancel(ctx context.Context, jobKey jobdb.JobKey) error {

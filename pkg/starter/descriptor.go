@@ -91,14 +91,28 @@ func (d Descriptor) Request() (jobdb.SubmitJob, error) {
 	if job.JobID == "" {
 		return job, fmt.Errorf("descriptor requires reserved destination job ID")
 	}
-	if err := jobdb.ValidatePrimaryGoalSelection(job); err != nil {
-		return job, err
+	if job.GoalID != "" {
+		return job, jobdb.ErrPrimaryGoalSelectionUnsupported
+	}
+	for _, dep := range job.Dependencies {
+		if dep.Target.GoalID != "" {
+			return job, fmt.Errorf("goal dependencies are unsupported; select an exact job")
+		}
+	}
+	var start workflowctl.StartJob
+	if job.JobType == RecipeJobType {
+		if err := json.Unmarshal(d.Input, &start); err != nil {
+			return job, err
+		}
+		if err := start.ValidateIndependentSubmission(); err != nil {
+			return job, err
+		}
 	}
 	if err := (jobdb.JobKey{TenantId: job.TenantId, JobId: job.JobID}).Validate(); err != nil {
 		return job, err
 	}
-	if d.Version == 2 {
-		if err := d.validateCurrent(job); err != nil {
+	if job.JobType == RecipeJobType {
+		if err := d.validateRecipe(job, start); err != nil {
 			return job, err
 		}
 	}
@@ -115,36 +129,12 @@ func (d Descriptor) Request() (jobdb.SubmitJob, error) {
 }
 
 // Format 1 is an authoritative historical request, including its interpretation.
-// Format 2 must pass current admission even when supplied directly by a caller.
-func (d Descriptor) validateCurrent(job jobdb.SubmitJob) error {
-	if job.GoalID != "" {
-		return fmt.Errorf("goal selection is unsupported")
-	}
-	for _, dep := range job.Dependencies {
-		if dep.Target.GoalID != "" {
-			return fmt.Errorf("goal dependencies are unsupported; select an exact job")
-		}
-	}
-	if job.JobType != RecipeJobType {
-		return nil
-	}
-	var start workflowctl.StartJob
-	if err := json.Unmarshal(d.Input, &start); err != nil {
-		return fmt.Errorf("invalid prepared recipe input: %w", err)
-	}
-	if start.JobSemanticsVersion != jobsemantics.Current || start.JobContext.JobSemanticsVersion != jobsemantics.Current {
+func (d Descriptor) validateRecipe(job jobdb.SubmitJob, start workflowctl.StartJob) error {
+	if d.Version == 2 && (start.JobSemanticsVersion != jobsemantics.Current || start.JobContext.JobSemanticsVersion != jobsemantics.Current) {
 		return fmt.Errorf("format 2 recipe descriptor requires job_semantics_version 2 in input and context")
 	}
-	if start.TenantId != job.TenantId || start.JobID != job.JobID || start.Cell != job.Cell || start.CellRepo != job.CellRepo {
+	if d.Version == 2 && (start.TenantId != job.TenantId || start.JobID != job.JobID || start.Cell != job.Cell || start.CellRepo != job.CellRepo) {
 		return fmt.Errorf("prepared recipe input contradicts destination identity")
-	}
-	if start.GoalID != "" {
-		return fmt.Errorf("goal selection is unsupported")
-	}
-	for _, dep := range start.Dependencies {
-		if dep.Target.GoalID != "" {
-			return fmt.Errorf("goal dependencies are unsupported; select an exact job")
-		}
 	}
 	for _, artifact := range d.Artifacts {
 		if !strings.HasSuffix(artifact.Name, RecipeArtifactSuffix) {
@@ -154,7 +144,7 @@ func (d Descriptor) validateCurrent(job jobdb.SubmitJob) error {
 		if err := yaml.Unmarshal(artifact.Data, &definition); err != nil {
 			return fmt.Errorf("invalid prepared recipe: %w", err)
 		}
-		if err := recipe.ValidateJobSemantics(definition, jobsemantics.Current); err != nil {
+		if err := recipe.ValidateJobSemantics(definition, start.JobSemanticsVersion); err != nil {
 			return err
 		}
 	}
@@ -164,24 +154,6 @@ func (d Descriptor) Submit(ctx context.Context, submitter jobref.Submitter) (job
 	job, err := d.Request()
 	if err != nil {
 		return jobref.Ref{}, err
-	}
-	if d.Version == 1 && job.GoalID != "" {
-		// Replay only the original frozen operation. The destination is its
-		// idempotency key; never strip GoalID or rebuild the input.
-		var ref jobref.Ref
-		var err error
-		if recovery, ok := submitter.(jobref.HistoricalRecovery); ok {
-			ref, err = recovery.ReplaySubmitJobRef(ctx, job)
-		} else {
-			ref, err = submitter.SubmitJobRef(ctx, job)
-		}
-		if err == nil {
-			err = ref.ValidateSelected(job)
-		}
-		return ref, err
-	}
-	if job.GoalID != "" {
-		return jobref.Ref{}, fmt.Errorf("goal selection is unsupported")
 	}
 	if err := executioncatalog.CheckSubmission(ctx, job); err != nil {
 		return jobref.Ref{}, err

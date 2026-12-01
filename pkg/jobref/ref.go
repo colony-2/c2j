@@ -16,7 +16,6 @@ type Ref struct {
 	CellID   string `json:"cell_id"`
 	CellRepo string `json:"cell_repo"`
 	TenantID string `json:"tenant_id"`
-	GoalID   string `json:"goal_id,omitempty"`
 	JobID    string `json:"job_id"`
 }
 
@@ -41,17 +40,6 @@ func (r Ref) Validate() error {
 	}
 	if _, err := jobdb.NormalizeCellRepo(r.CellRepo); err != nil {
 		return fmt.Errorf("job reference repository: %w", err)
-	}
-	return nil
-}
-
-// ValidateSelected rejects ambiguous or contradictory selected receipts without
-// reconstructing captured identity from requests or current registry state.
-func (r Ref) ValidateSelected(job jobdb.SubmitJob) error {
-	assertions := job
-	assertions.Cell = "" // Legacy accepted aliases may have been renamed; trust the captured native receipt.
-	if r.ValidateSubmission(assertions) != nil || r.Cell == "" || r.CellID == "" || r.CellRepo == "" || r.TenantID != job.TenantId || r.JobID != job.JobID || r.GoalID != job.GoalID {
-		return jobdb.ErrSubmissionReceiptUnavailable
 	}
 	return nil
 }
@@ -82,7 +70,7 @@ func (r Ref) ValidateSubmission(job jobdb.SubmitJob) error {
 }
 
 func FromHandle(h jobdb.JobHandle) (Ref, error) {
-	r := Ref{Cell: h.Cell, CellID: h.CellID, CellRepo: h.CellRepo, TenantID: h.JobKey.TenantId, JobID: h.JobKey.JobId, GoalID: h.GoalID}
+	r := Ref{Cell: h.Cell, CellID: h.CellID, CellRepo: h.CellRepo, TenantID: h.JobKey.TenantId, JobID: h.JobKey.JobId}
 	return r, r.Validate()
 }
 
@@ -109,11 +97,4 @@ func WithScope(ctx context.Context, s Scope) context.Context {
 func FromContext(ctx context.Context) (Scope, bool) {
 	s, ok := ctx.Value(scopeKey{}).(Scope)
 	return s, ok
-}
-
-// HistoricalRecovery is an explicitly configured connection for frozen owner
-// requests. It is separate from fresh submission and restricted lease routes.
-type HistoricalRecovery interface {
-	ReplaySubmitJobRef(context.Context, jobdb.SubmitJob) (Ref, error)
-	ReplayRestartJobRef(context.Context, jobdb.SubmitRestartJobRequest) (Ref, error)
 }

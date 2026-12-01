@@ -3,13 +3,6 @@ package submitjob
 import (
 	"context"
 	"encoding/json"
-	"github.com/colony-2/c2j/internal/parentagetest"
-	"github.com/colony-2/c2j/pkg/cellref"
-	"github.com/colony-2/c2j/pkg/childbroker"
-	"github.com/colony-2/c2j/pkg/jobdbschema"
-	"github.com/colony-2/c2j/pkg/jobref"
-	"github.com/colony-2/c2j/pkg/permissions"
-	"github.com/colony-2/c2j/pkg/workflowctl"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +11,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/colony-2/c2j/internal/parentagetest"
+	"github.com/colony-2/c2j/pkg/cellref"
+	"github.com/colony-2/c2j/pkg/childbroker"
+	"github.com/colony-2/c2j/pkg/jobdbschema"
+	"github.com/colony-2/c2j/pkg/jobref"
+	"github.com/colony-2/c2j/pkg/permissions"
+	"github.com/colony-2/c2j/pkg/workflowctl"
 
 	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/pkg/jobcontext"
@@ -45,7 +46,7 @@ func TestLeaseParentageMissingBroker(t *testing.T) {
 					lease, err := f.db.GetJobLease(f.ctx, jobdb.GetJobLeaseRequest{JobKey: parent.JobKey, WorkerID: "parent", Routes: []jobdb.Route{{JobType: "work"}}, LeaseDuration: time.Minute})
 					require.NoError(t, err)
 					require.NotNil(t, lease)
-					for k, v := range jobcontext.EnvForCurrent(jobcontext.Current{TenantID: "waits", JobID: "parent", GoalID: parent.GoalID, InvocationHash: "invocation"}) {
+					for k, v := range jobcontext.EnvForCurrent(jobcontext.Current{TenantID: "waits", JobID: "parent", InvocationHash: "invocation"}) {
 						t.Setenv(k, v)
 					}
 					var calls atomic.Int32
@@ -153,7 +154,7 @@ func TestLeaseParentageBrokerBoundaries(t *testing.T) {
 					return (waitLeaseSubmitter{lease}).SubmitJobRef(ctx, job)
 				})
 				ctx := jobref.WithScope(f.ctx, jobref.Scope{ResolveCell: cellref.Registry(f.db, "waits")})
-				current := jobcontext.Current{TenantID: "waits", JobID: "parent", GoalID: parent.GoalID, InvocationHash: "invocation"}
+				current := jobcontext.Current{TenantID: "waits", JobID: "parent", InvocationHash: "invocation"}
 				broker, err := childbroker.Start(ctx, childbroker.Options{Current: current, Submitter: parentageSubmitter{access}})
 				require.NoError(t, err)
 				defer broker.Close()

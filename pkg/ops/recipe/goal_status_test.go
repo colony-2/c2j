@@ -2,12 +2,14 @@ package recipe
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"testing"
+
 	"github.com/colony-2/c2j/pkg/ops"
 	"github.com/colony-2/c2j/pkg/workflowctl"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 type goalStatusControl struct{ fakeWorkflowControl }
@@ -32,7 +34,9 @@ func TestExactJobCurrentStatusAndReadErrors(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "original", out.Result.Job)
 		require.Equal(t, status, out.Status)
-		require.Empty(t, out.GoalID)
+		raw, err := json.Marshal(out)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), "goal_id")
 		for _, cause := range []error{context.Canceled, context.DeadlineExceeded, errors.New("storage unavailable")} {
 			ctl.inspectFunc = func(context.Context, jobdb.JobKey) (workflowctl.JobInspection, error) {
 				return workflowctl.JobInspection{}, cause

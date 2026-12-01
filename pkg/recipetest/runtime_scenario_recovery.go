@@ -109,7 +109,7 @@ func (f *runtimeFixture) restartScenarioJob(ctx context.Context, rt caseRuntime,
 		return err
 	}
 	ref := *response.Ref
-	if ref.JobID == j.Ref.JobID || (ref.GoalID != "" && ref.GoalID == j.Ref.GoalID) {
+	if ref.JobID == j.Ref.JobID {
 		return fmt.Errorf("restart must create a distinct independent job")
 	}
 	f.mu.Lock()

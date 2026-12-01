@@ -29,7 +29,7 @@ func TestSubmitHelpPromotesConventions(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	for _, flag := range []string{"--advanced-recipe", "--advanced-recipe-file", "--title", "--prompt-file", "--wait-job", "--wait-job-success", "--wait-goal", "--wait-until"} {
+	for _, flag := range []string{"--advanced-recipe", "--advanced-recipe-file", "--title", "--prompt-file", "--wait-job", "--wait-job-success", "--wait-until"} {
 		if !strings.Contains(out.String(), flag) {
 			t.Fatalf("help missing %s: %s", flag, &out)
 		}

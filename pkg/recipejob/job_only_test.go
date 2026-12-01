@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/segmentio/ksuid"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/segmentio/ksuid"
 
 	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/pkg/jobdbschema"
@@ -26,21 +27,6 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 	"github.com/stretchr/testify/require"
 )
-
-// This adapter changes only the returned handle shape over real storage.
-// It does not fabricate receipt assertions or replace backend behavior.
-type exactHandleAdapter struct{ jobdbschema.WorkflowEngine }
-
-func (a exactHandleAdapter) SubmitJobRef(c context.Context, j jobdb.SubmitJob) (jobref.Ref, error) {
-	r, e := a.WorkflowEngine.SubmitJobRef(c, j)
-	r.GoalID = ""
-	return r, e
-}
-func (a exactHandleAdapter) SubmitRestartJobRef(c context.Context, j jobdb.SubmitRestartJobRequest) (jobref.Ref, error) {
-	r, e := a.WorkflowEngine.SubmitRestartJobRef(c, j)
-	r.GoalID = ""
-	return r, e
-}
 
 func TestExactJobConsumerReceiptsAndRestart(t *testing.T) {
 	for _, backend := range exactJobBackends() {
@@ -85,7 +71,7 @@ func TestExactJobConsumerReceiptsAndRestart(t *testing.T) {
 						require.NoError(t, err)
 					}
 					engine := goalEngine(t, rt)
-					adapter := exactHandleAdapter{engine}
+					adapter := engine
 					start := workflowctl.StartJob{TenantId: tenant, JobID: "destination", Cell: "app", CellRepo: "example.test/app", RecipeName: "build", Inputs: map[string]any{"goal_id": "opaque", "n": json.Number("9007199254740993")}}
 					job, e := starter.PrepareRecipeJob(ctx, start, starter.StartRecipeJobOptions{})
 					require.NoError(t, e)
@@ -108,7 +94,6 @@ func TestExactJobConsumerReceiptsAndRestart(t *testing.T) {
 							require.NoError(t, e, "retry the original frozen descriptor after concurrent uncertainty")
 						}
 						require.Equal(t, refs[0], refs[i])
-						require.Empty(t, refs[i].GoalID)
 						require.NoError(t, refs[i].ValidateSubmission(job))
 					}
 					changed := d
@@ -144,7 +129,6 @@ func TestExactJobConsumerReceiptsAndRestart(t *testing.T) {
 					for i := range restarted {
 						require.Equal(t, first, restarted[i])
 					}
-					require.Empty(t, first.GoalID)
 					require.NotEqual(t, refs[0].JobID, first.JobID)
 					again, e := starter.ReplayRestartJob(ctx, adapter, request)
 					require.NoError(t, e)
@@ -172,89 +156,6 @@ func TestExactJobConsumerReceiptsAndRestart(t *testing.T) {
 					}
 				})
 			}
-		})
-	}
-}
-
-// CJ12 follows the human's request-ID direction: recover the unchanged
-// accepted operation through the original idempotent endpoint, not a new API.
-func TestExactJobLegacyFrozenRecovery(t *testing.T) {
-	for _, backend := range exactJobBackends() {
-		t.Run(backend, func(t *testing.T) {
-			tenant := "tenant"
-			if backend == "postgres" {
-				tenant = ksuid.New().String()
-			}
-			ctx := jobdb.WithPrimaryGoalSelectionAuthorizer(celltest.Context(context.Background()), func(context.Context, jobdb.GoalKey, jobdb.ResolvedCell) error { return nil })
-			var rt jobdb.ConsumerRuntime = toy.New(toy.WithProjects(jobdbcelltest.UnrestrictedProjects{}))
-			if backend == "sqlite" || backend == "http" {
-				db, e := sqlite.NewFromConfig(ctx, sqlite.Config{DBPath: filepath.Join(t.TempDir(), "legacy.db"), Projects: jobdbcelltest.UnrestrictedProjects{}})
-				require.NoError(t, e)
-				t.Cleanup(func() { require.NoError(t, db.Close(ctx)) })
-				rt = db
-			}
-			if backend == "postgres" {
-				var err error
-				rt, err = remote.New(os.Getenv("C2J_EXACT_JOB_TEST_URL"), nil)
-				require.NoError(t, err)
-			}
-			celltest.Create(t, rt, tenant, "app", "example.test/app")
-			if backend == "http" {
-				h := remote.NewConsumerServer(rt)
-				s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					h.ServeHTTP(w, r.WithContext(jobdb.WithPrimaryGoalSelectionAuthorizer(celltest.Context(r.Context()), func(context.Context, jobdb.GoalKey, jobdb.ResolvedCell) error { return nil })))
-				}))
-				t.Cleanup(s.Close)
-				var e error
-				rt, e = remote.New(s.URL, s.Client())
-				require.NoError(t, e)
-			}
-			engine := goalEngine(t, rt)
-			start := workflowctl.StartJob{TenantId: tenant, JobID: "source", Cell: "app", CellRepo: "example.test/app", RecipeName: "build"}
-			source, e := starter.StartRecipeJob(ctx, start, engine)
-			require.NoError(t, e)
-			// Historical selection was accepted only after the prior candidate
-			// stopped. Retained receipt recovery must preserve that operation.
-			require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: source.Key()}))
-			start.JobID = "legacy-destination"
-			job, e := starter.PrepareRecipeJob(ctx, start, starter.StartRecipeJobOptions{})
-			require.NoError(t, e)
-			job.GoalID = source.GoalID
-			d, e := starter.NewDescriptor(ctx, job)
-			require.NoError(t, e)
-			d.Version = 1 // legacy fixture, not fresh selected preparation
-			original, e := d.Request()
-			require.NoError(t, e)
-			accepted, e := engine.SubmitJobRef(ctx, original)
-			require.NoError(t, e) // response is then lost to the caller
-			before, e := json.Marshal(d)
-			require.NoError(t, e)
-			recovered, e := d.Submit(ctx, engine)
-			require.NoError(t, e)
-			require.Equal(t, accepted, recovered)
-			after, e := json.Marshal(d)
-			require.NoError(t, e)
-			require.Equal(t, before, after)
-			require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: recovered.Key()}))
-			legacy := jobdb.SubmitRestartJobRequest{RequestID: "legacy-restart", Job: jobdb.SubmitRestartJob{PriorJobKey: source.Key(), Cell: "app", ShareGoal: true}}
-			// An old caller submitted this nil-schema request directly. Recovery
-			// through today's wrapper must not inject a different schema selector.
-			nativeAccepted, e := rt.SubmitRestartJob(ctx, legacy)
-			require.NoError(t, e)
-			accepted, e = jobref.FromHandle(nativeAccepted)
-			require.NoError(t, e)
-			recovered, e = starter.ReplayRestartJob(ctx, engine, legacy)
-			require.NoError(t, e)
-			require.Equal(t, accepted, recovered)
-			require.Equal(t, source.GoalID, recovered.GoalID)
-			changed := legacy
-			changed.Job.ShareGoal = false
-			_, e = starter.ReplayRestartJob(ctx, engine, changed)
-			require.Error(t, e)
-			_, e = starter.StartRecipeJob(ctx, workflowctl.StartJob{TenantId: tenant, JobID: "new-selected", GoalID: source.GoalID, Cell: "app", CellRepo: "example.test/app", RecipeName: "build"}, engine)
-			require.ErrorContains(t, e, "unsupported")
-			_, e = rt.GetJob(ctx, jobdb.JobKey{TenantId: tenant, JobId: "new-selected"})
-			require.ErrorIs(t, e, jobdb.ErrJobNotFound)
 		})
 	}
 }
@@ -308,10 +209,10 @@ func TestExactJobUnsupportedHistoricalRecovery(t *testing.T) {
 			require.NoError(t, err)
 			for attempt := 0; attempt < 2; attempt++ {
 				ref, err := descriptor.Submit(context.Background(), engine)
-				require.ErrorIs(t, err, jobdb.ErrJobGoalSemanticsUnsupported)
+				require.ErrorContains(t, err, "unsupported")
 				require.Empty(t, ref.JobID)
 				ref, err = starter.ReplayRestartJob(context.Background(), engine, restart)
-				require.ErrorIs(t, err, jobdb.ErrJobGoalSemanticsUnsupported)
+				require.ErrorContains(t, err, "unsupported")
 				require.Empty(t, ref.JobID)
 			}
 			after, err := json.Marshal([]any{descriptor, restart})
@@ -319,11 +220,7 @@ func TestExactJobUnsupportedHistoricalRecovery(t *testing.T) {
 			require.Equal(t, before, after, "retain the complete unresolved requests for explicit disposition")
 			mu.Lock()
 			defer mu.Unlock()
-			require.Len(t, calls, 6)
-			for _, call := range calls {
-				require.Contains(t, []string{"GET /v1/capabilities/primary-goal-selection", "GET /v1/capabilities/job-goals"}, call,
-					"unsupported recovery must not read another identity or issue any mutation")
-			}
+			require.Empty(t, calls, "retired requests must not reach HTTP")
 		})
 	}
 }

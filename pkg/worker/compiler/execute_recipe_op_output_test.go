@@ -16,6 +16,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestExactJobFrozenChildWaitCommandPrior(t *testing.T) {
+	input := map[string]any{"job_id": "child", "target": map[string]any{"job": "child"}}
+	for _, fixture := range []struct {
+		task  string
+		field string
+		zero  any
+	}{
+		{"recipes.run_and_wait:await", "goal_ids", []any{}},
+		{"recipe.run_and_get_result:finish", "goal_id", ""},
+	} {
+		prior := frozenChildWaitCommandPrior(fixture.task, input)
+		require.NotContains(t, input, fixture.field)
+		require.Equal(t, fixture.zero, prior[fixture.field])
+		require.Equal(t, "child", prior["job_id"])
+		require.Equal(t, input["target"], prior["target"])
+	}
+	require.Equal(t, input, frozenChildWaitCommandPrior("recipes.run_and_wait:await_replacement", input))
+}
+
 // Regression guard: a single-op recipe should surface the op's outputs (lastExecution) back to the caller.
 func TestExecuteRecipeSingleOpReturnsOutputs(t *testing.T) {
 	originalOps := coreops.List()

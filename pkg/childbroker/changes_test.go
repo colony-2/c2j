@@ -80,7 +80,7 @@ func TestChangesHelperJ37J41L09(t *testing.T) {
 			before, e := changestest.Inventory(ctx, runtime, f.Job)
 			require.NoError(t, e)
 			probe := &changesErrorProbe{Service: &jobinspect.Service{Runtime: runtime, Tenant: "tenant"}}
-			server, e := Start(jobinspect.WithAPI(ctx, probe), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: f.Job.JobId, GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+			server, e := Start(jobinspect.WithAPI(ctx, probe), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: f.Job.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 			require.NoError(t, e)
 			defer server.Close()
 			broker, _, e := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })

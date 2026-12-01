@@ -2,6 +2,8 @@ package recipe
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/colony-2/c2j/pkg/ops"
@@ -9,9 +11,22 @@ import (
 )
 
 type WaitTarget struct {
-	Job  string `json:"job,omitempty"`
-	Goal string `json:"goal,omitempty"`
+	Job     string `json:"job,omitempty"`
+	retired bool
 }
+
+func (target *WaitTarget) UnmarshalJSON(raw []byte) error {
+	var input struct {
+		Job  string          `json:"job"`
+		Goal json.RawMessage `json:"goal"`
+	}
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return err
+	}
+	*target = WaitTarget{Job: input.Job, retired: input.Goal != nil}
+	return nil
+}
+
 type WaitPolicy struct {
 	On        string `json:"on,omitempty"`
 	Condition string `json:"condition,omitempty"`
@@ -40,8 +55,7 @@ func (p WaitPolicy) normalized(result bool) (WaitPolicy, error) {
 }
 
 type ResultSource struct {
-	Goal string `json:"goal,omitempty"`
-	Job  string `json:"job"`
+	Job string `json:"job"`
 }
 type dependencyAwaiter interface {
 	AwaitDependencies(...jobdb.Dependency) ([]jobdb.DependencyResolution, error)
@@ -68,7 +82,7 @@ func childDependency(deps ops.OpDependencies, in StartedJob, result bool) (jobdb
 	if err != nil {
 		return zero, err
 	}
-	if in.Target.Goal != "" {
+	if in.Target.retired {
 		return zero, fmt.Errorf("goal targets are unsupported; use target.job")
 	}
 	if in.Target.Job != "" {
@@ -90,22 +104,29 @@ func awaitOne(deps ops.OpDependencies, dependency jobdb.Dependency) (jobdb.Depen
 	}
 	bindings, err := waiter.AwaitDependencies(dependency)
 	if err != nil {
-		if len(bindings) == 1 {
+		if len(bindings) == 1 && bindings[0].Target == dependency.Target {
 			return bindings[0], err
 		}
 		return zero, err
 	}
-	if len(bindings) != 1 || bindings[0].SatisfiedByJobID == "" || bindings[0].Target != dependency.Target {
+	if len(bindings) != 1 || !exactJobBinding(dependency, bindings[0]) {
 		return zero, fmt.Errorf("missing dependency binding")
 	}
 	return bindings[0], nil
 }
 
+func exactJobBinding(dependency jobdb.Dependency, binding jobdb.DependencyResolution) bool {
+	return binding.Target == dependency.Target && binding.SatisfiedByJobID == dependency.Target.JobID
+}
+
 func resultWaitError(deps ops.OpDependencies, ctx context.Context, id string, result bool, binding jobdb.DependencyResolution, err error) error {
-	if err != nil && result && binding.State == jobdb.DependencyFailed && deps.WorkflowControl() != nil {
+	if err != nil && result && binding.State == jobdb.DependencyFailed && binding.Target == (jobdb.DependencyTarget{JobID: id}) &&
+		binding.Failure != nil && binding.Failure.Code == "job_dependency_failed" && binding.Failure.JobID == id && deps.WorkflowControl() != nil {
 		_, resultErr := deps.WorkflowControl().JobResult(ctx, jobdb.JobKey{TenantId: deps.JobTool().GetJobKey().TenantId, JobId: id})
-		if resultErr != nil {
-			return resultErr
+		if errors.Is(resultErr, jobdb.ErrJobFailed) || errors.Is(resultErr, jobdb.ErrJobCancelled) {
+			failure := *binding.Failure
+			failure.Message = fmt.Sprintf("%s: %s", failure.Message, resultErr)
+			return (jobdb.DependencyWaitInfo{State: jobdb.DependencyFailed, Failure: &failure}).Err()
 		}
 	}
 	return err

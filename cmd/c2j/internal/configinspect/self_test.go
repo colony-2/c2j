@@ -51,7 +51,7 @@ func TestSelfStandaloneAndPartialContext(t *testing.T) {
 	}
 }
 func TestSelfRuntimeIdentityAndMismatch(t *testing.T) {
-	current := jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal", InvocationPath: "recipe/probe", InvocationHash: "invocation"}
+	current := jobcontext.Current{TenantID: "tenant", JobID: "job", InvocationPath: "recipe/probe", InvocationHash: "invocation"}
 	server, err := childbroker.Start(context.Background(), childbroker.Options{Current: current, Self: func() selfinfo.Info {
 		info := selfinfo.Unknown("")
 		info.SetCurrent(current, "runtime_helper")

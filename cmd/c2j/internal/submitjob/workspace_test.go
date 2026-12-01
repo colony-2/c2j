@@ -83,7 +83,7 @@ func TestSubmitWorkspaceFlagsThroughBroker(t *testing.T) {
 	root, base := createGitRepo(t)
 	recipePath := filepath.Join(t.TempDir(), "recipe.yaml")
 	require.NoError(t, os.WriteFile(recipePath, []byte(workspaceSubmitRecipe), 0644))
-	current := jobcontext.Current{TenantID: "0", GoalID: "parent-goal", JobID: "parent", InvocationHash: "invocation"}
+	current := jobcontext.Current{TenantID: "0", JobID: "parent", InvocationHash: "invocation"}
 	capture := &submitjobCaptureSubmitter{}
 	ctx = jobref.WithScope(ctx, jobref.Scope{ResolveCell: func(_ context.Context, name string) (jobdb.ResolvedCell, error) {
 		if name != "active" {
@@ -146,7 +146,7 @@ func TestWorkspaceSubmitRejectsOlderBrokerBeforePosting(t *testing.T) {
 		http.NotFound(w, r)
 	})))
 	defer server.Close()
-	current := jobcontext.Current{TenantID: "0", GoalID: "goal", JobID: "parent"}
+	current := jobcontext.Current{TenantID: "0", JobID: "parent"}
 	for k, v := range jobcontext.EnvForCurrent(current) {
 		t.Setenv(k, v)
 	}

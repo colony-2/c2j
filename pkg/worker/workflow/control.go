@@ -276,7 +276,3 @@ func failureMessageFromTaskError(taskErr *jobdb.TaskError) string {
 func (s *SWFWorkflowControl) GetJobRun(ctx context.Context, req jobdb.GetJobRunRequest) (jobdb.GetJobRunResponse, error) {
 	return s.Engine.GetJobRun(ctx, req)
 }
-
-func (s *SWFWorkflowControl) GetGoal(ctx context.Context, key jobdb.GoalKey) (jobdb.GoalInfo, error) {
-	return jobdb.GoalInfo{}, fmt.Errorf("goal operations are unsupported; select an exact job")
-}

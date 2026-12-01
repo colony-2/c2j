@@ -33,14 +33,14 @@ func prepareRPC(ctx context.Context, broker jobcontext.ChildJobBroker, req Submi
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return out, decodeSelectionError(resp.StatusCode, string(body), true)
+		return out, decodeSelectionError(string(body))
 	}
 	err = json.NewDecoder(resp.Body).Decode(&out)
 	if err != nil {
 		return out, err
 	}
 	job, err := out.Request()
-	if err == nil && (job.GoalID != req.Start.GoalID || job.JobID != req.Start.JobID || job.TenantId != req.Start.TenantId) {
+	if err == nil && (job.JobID != req.Start.JobID || job.TenantId != req.Start.TenantId) {
 		err = jobdb.ErrSubmissionReceiptUnavailable
 	}
 	return out, err

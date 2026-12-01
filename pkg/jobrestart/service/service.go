@@ -32,9 +32,6 @@ type Service struct {
 }
 
 func (s *Service) Restart(ctx context.Context, q Request) (*Response, error) {
-	if q.Goal != "" && q.Goal != "new" {
-		return nil, fmt.Errorf("goal sharing is unsupported; restart creates an independent job")
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -93,7 +90,7 @@ func (s *Service) Restart(ctx context.Context, q Request) (*Response, error) {
 		if s.Submit == nil {
 			return nil, fmt.Errorf("authorized restart submission capability unavailable; this worker only supports restart inspection")
 		}
-		ref, err := s.Submit(ctx, key, point.ScopeID, q.Patch, starter.RestartOptions{Goal: q.Goal, RequestID: q.RequestID})
+		ref, err := s.Submit(ctx, key, point.ScopeID, q.Patch, starter.RestartOptions{RequestID: q.RequestID})
 		if err != nil {
 			return nil, err
 		}
@@ -155,5 +152,5 @@ func (s leaseSubmitter) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRe
 	if err != nil {
 		return jobdb.JobHandle{}, err
 	}
-	return jobdb.JobHandle{JobKey: ref.Key(), GoalID: ref.GoalID, Cell: ref.Cell, CellID: ref.CellID, CellRepo: ref.CellRepo}, nil
+	return jobdb.JobHandle{JobKey: ref.Key(), Cell: ref.Cell, CellID: ref.CellID, CellRepo: ref.CellRepo}, nil
 }

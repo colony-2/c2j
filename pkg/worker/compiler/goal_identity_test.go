@@ -9,12 +9,10 @@ import (
 
 	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/internal/jobdbschematest"
-	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/jobdbschema"
 	"github.com/colony-2/c2j/pkg/jobinspect"
 	"github.com/colony-2/c2j/pkg/joblist"
 	"github.com/colony-2/c2j/pkg/starter"
-	"github.com/colony-2/c2j/pkg/workflowctl"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	jobworkflow "github.com/colony-2/jobdb/pkg/workflow"
 	"github.com/stretchr/testify/require"
@@ -35,7 +33,7 @@ func TestHistoricalGoalIdentityExecutionRestartAndReplay(t *testing.T) {
 						require.NoError(t, err)
 						require.Equal(t, "sha256:3b77b87e6349ecd231839a13ddfa30d0da797cb019ff56dd81c5b7260c394750", registered.SchemaHash)
 						celltest.Create(t, rt, "tenant", "test", "example.test/test")
-						input := workflowctl.StartJob{TenantId: "tenant", Cell: "test", CellRepo: "example.test/test", RecipeName: "identity", GoalID: duplicate, JobContext: contextual.JobContext{Workflow: contextual.WorkflowContext{GoalID: "stale-context-goal"}}}
+						input := map[string]any{"tenantId": "tenant", "cell": "test", "cell_repo": "example.test/test", "recipe": "identity", "goal_id": duplicate, "context": map[string]any{"workflow": map[string]any{"goal_id": "stale-context-goal"}}}
 						data := jobdb.NewTaskDataOrPanic(input, jobdb.NewArtifactFromBytes("identity"+starter.RecipeArtifactSuffix, []byte(`id: identity
 schema_version: 2
 sequence:
@@ -83,13 +81,12 @@ outputs:
 						}
 						ref, err := starter.RestartRecipeJob(ctx, submitter, handle.JobKey, restartScope, nil, opts)
 						require.NoError(t, err)
-						require.NotEqual(t, handle.GoalID, ref.GoalID)
 						restarted, err := runGitLifecycle(t, rt, ref.Key())
 						require.NoError(t, err)
 						require.Equal(t, ref.JobID, gitLifecycleOutput(t, restarted)["goal"])
 						info, err := rt.GetJob(ctx, ref.Key())
 						require.NoError(t, err)
-						require.Equal(t, ref.GoalID, info.GoalID)
+						require.NotEqual(t, handle.GoalID, info.GoalID)
 						page, err := rt.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, JobKeys: []jobdb.JobKey{ref.Key()}})
 						require.NoError(t, err)
 						require.Len(t, page.Jobs, 1)

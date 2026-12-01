@@ -49,7 +49,7 @@ func TestBrokerCompiledIncludeRoundTrip(t *testing.T) {
 			compiled, err := compiler.ResolveInlineRecipes(ctx, *authored, compiler.InlineResolutionOptions{RootFile: filepath.Join(dir, "child.yaml")})
 			require.NoError(t, err)
 			capture := &recipeCapture{}
-			server, err := childbroker.Start(ctx, childbroker.Options{Current: jobcontext.Current{GoalID: "parent-goal", TenantID: "test", JobID: "parent"}, Submitter: capture})
+			server, err := childbroker.Start(ctx, childbroker.Options{Current: jobcontext.Current{TenantID: "test", JobID: "parent"}, Submitter: capture})
 			require.NoError(t, err)
 			defer server.Close()
 			env := server.Env()

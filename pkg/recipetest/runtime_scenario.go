@@ -205,9 +205,9 @@ func (f *runtimeFixture) bindScenarioJobs(ctx context.Context, rt caseRuntime, t
 			return err
 		}
 		if ref.JobID == "" {
-			ref = jobref.Ref{TenantID: tenant, JobID: id, GoalID: info.GoalID, Cell: info.Cell, CellID: info.CellID, CellRepo: info.CellRepo}
+			ref = jobref.Ref{TenantID: tenant, JobID: id, Cell: info.Cell, CellID: info.CellID, CellRepo: info.CellRepo}
 		}
-		if ref.Validate() != nil || ref.TenantID != tenant || ref.Cell != info.Cell || (ref.GoalID != "" && ref.GoalID != info.GoalID) || ref.CellID != info.CellID || ref.CellRepo != info.CellRepo {
+		if ref.Validate() != nil || ref.TenantID != tenant || ref.Cell != info.Cell || ref.CellID != info.CellID || ref.CellRepo != info.CellRepo {
 			return fmt.Errorf("named job %s native identity mismatch", name)
 		}
 		f.mu.Lock()
@@ -245,10 +245,6 @@ func sameScenarioSubmissionRef(output, receipt jobref.Ref) bool {
 	if output.Validate() != nil || receipt.Validate() != nil {
 		return false
 	}
-	if output.GoalID != "" && receipt.GoalID != "" && output.GoalID != receipt.GoalID {
-		return false
-	}
-	output.GoalID, receipt.GoalID = "", ""
 	return output == receipt
 }
 func scenarioPointer(v any, p string) (any, error) {

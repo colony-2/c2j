@@ -26,7 +26,7 @@ type groupingTool struct {
 
 func (t *groupingTool) StartOrAppendJobRef(_ context.Context, req jobdb.StartOrAppendJob) (jobref.Ref, error) {
 	t.requests = append(t.requests, req)
-	return jobref.Ref{TenantID: "tenant", JobID: "shared", GoalID: "goal", Cell: "test", CellID: "immutable", CellRepo: "example.test/test"}, t.fail
+	return jobref.Ref{TenantID: "tenant", JobID: "shared", Cell: "test", CellID: "immutable", CellRepo: "example.test/test"}, t.fail
 }
 func groupedSpec() grouping.Spec {
 	return grouping.Spec{Present: true, Value: map[string]any{"key": " literal ", "content": map[string]any{}}}
@@ -169,7 +169,7 @@ func TestGroupedPartialFanoutRetainsObservedHandles(t *testing.T) {
 		if calls == 2 {
 			return jobref.Ref{}, jobdb.ErrLeasePermissionDenied
 		}
-		return jobref.Ref{TenantID: "tenant", JobID: "shared", GoalID: "goal", Cell: "test", CellID: "cell", CellRepo: "example.test/test"}, nil
+		return jobref.Ref{TenantID: "tenant", JobID: "shared", Cell: "test", CellID: "cell", CellRepo: "example.test/test"}, nil
 	})
 	tool := &ops.TaskBasedJobTool{TaskContext: wf.TaskContext{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "parent"}, InvocationID: "call"}, Restricted: access}
 	deps := ops.NewOpDependenciesBuilder().WithJobTool(tool).WithCurrentJobContext(jobcontext.Current{TenantID: "tenant", JobID: "parent"}).Build()

@@ -235,7 +235,6 @@ func TestSubmitterDependencyTaskContext(t *testing.T) {
 					switch len(jobs.Items) {
 					case 3:
 						launches++
-						require.Empty(t, jobs.GoalIDs)
 						for i, item := range jobs.Items {
 							row := stored[item.JobID]
 							require.Equal(t, item.JobID, jobs.JobIDs[i])

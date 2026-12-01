@@ -1,5 +1,9 @@
 # Goals and child execution
 
+> Historical reference. c2j no longer supports goal commands, selection,
+> shared restarts, or live goal waits. See [Submitting Jobs](README.md#submitting-jobs)
+> for exact-job waits and diagnostics. JobDB storage retirement is separate.
+
 New submissions return a complete job reference:
 
 ```json

@@ -64,7 +64,6 @@ func (f *waitFixture) submit(t *testing.T, opts Options) jobdb.JobKey {
 	require.NoError(t, Run(f.ctx, opts))
 	var ref submitResult
 	require.NoError(t, json.Unmarshal(out.Bytes(), &ref))
-	require.Empty(t, ref.GoalID)
 	require.NotEmpty(t, ref.JobID)
 	return jobdb.JobKey{TenantId: ref.TenantID, JobId: ref.JobID}
 }

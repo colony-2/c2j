@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/colony-2/c2j/pkg/artifacts"
-	"github.com/colony-2/c2j/pkg/objects"
 	"strings"
 	"testing"
+
+	"github.com/colony-2/c2j/pkg/artifacts"
+	"github.com/colony-2/c2j/pkg/objects"
 
 	"github.com/colony-2/c2j/pkg/jobrestart"
 	"github.com/colony-2/c2j/pkg/story"
@@ -61,7 +62,6 @@ func largePatchInputs() map[string]any {
 
 func restartRequest(f *restartFixture, job, scope, id string) story.RestartRecipeJobRequest {
 	q := story.RestartRecipeJobRequest{ProjectID: f.key.TenantId, JobID: job, ScopeID: scope, RequestID: id}
-	q.Goal.Mode = "new"
 	return q
 }
 func storedPatch(t *testing.T, f *restartFixture, key jobdb.JobKey) json.RawMessage {

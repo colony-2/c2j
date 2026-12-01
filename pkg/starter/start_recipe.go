@@ -215,8 +215,11 @@ func prepareRecipeJob(ctx context.Context, startJob workflowctl.StartJob, opts S
 	if opts.JobID != "" && startJob.JobID != "" && opts.JobID != startJob.JobID {
 		return jobdb.SubmitJob{}, fmt.Errorf("conflicting destination job IDs")
 	}
-	if opts.GoalID != "" || startJob.GoalID != "" {
+	if opts.GoalID != "" {
 		return jobdb.SubmitJob{}, fmt.Errorf("goal selection is unsupported; submit an independent job")
+	}
+	if err := startJob.ValidateIndependentSubmission(); err != nil {
+		return jobdb.SubmitJob{}, err
 	}
 	startJob.HookPolicyVersion = 0
 	inherited := startJob.JobContext.InheritedPermissions
@@ -289,10 +292,7 @@ func prepareRecipeJob(ctx context.Context, startJob workflowctl.StartJob, opts S
 		artifacts[recipeCount+i] = a
 	}
 
-	// Goal selection belongs to JobDB, not the persisted recipe input. Keep
-	// StartJob.GoalID serializable for broker transport and historical decoding.
 	payload := startJob
-	payload.GoalID = ""
 	payload.Artifacts = nil
 	inputData, err := jobdb.NewTaskData(payload, artifacts...)
 
@@ -322,7 +322,6 @@ func prepareRecipeJob(ctx context.Context, startJob workflowctl.StartJob, opts S
 		TenantId:     startJob.TenantId,
 		JobType:      RecipeJobType,
 		JobID:        jobID,
-		GoalID:       startJob.GoalID,
 		Data:         inputData,
 		RunPolicy:    runPolicy,
 		Metadata:     metaRaw,
@@ -457,22 +456,23 @@ func RestartRecipeJob(ctx context.Context, engine any, prior jobdb.JobKey, scope
 
 // ReplayRestartJob resends the frozen original operation using its original
 // request ID. It never reselects a boundary, rebuilds a patch, strips sharing
-// mode, changes routes, or falls back to a fresh operation. Legacy ShareGoal
-// remains semantic input to the backend's original idempotent receipt.
+// mode, changes routes, or falls back to a fresh operation.
 func ReplayRestartJob(ctx context.Context, submitter jobref.RestartSubmitter, request jobdb.SubmitRestartJobRequest) (jobref.Ref, error) {
+	if request.Job.ShareGoal {
+		return jobref.Ref{}, fmt.Errorf("goal sharing is unsupported; restart creates an independent job")
+	}
+	for _, dependency := range request.Job.Dependencies {
+		if dependency.Target.GoalID != "" {
+			return jobref.Ref{}, fmt.Errorf("goal dependencies are unsupported; select an exact job")
+		}
+	}
 	if strings.TrimSpace(request.RequestID) == "" {
 		return jobref.Ref{}, fmt.Errorf("restart request ID is required")
 	}
 	if err := executioncatalog.CheckRestart(ctx, request); err != nil {
 		return jobref.Ref{}, err
 	}
-	var ref jobref.Ref
-	var err error
-	if recovery, ok := submitter.(jobref.HistoricalRecovery); ok && request.Job.ShareGoal {
-		ref, err = recovery.ReplayRestartJobRef(ctx, request)
-	} else {
-		ref, err = submitter.SubmitRestartJobRef(ctx, request)
-	}
+	ref, err := submitter.SubmitRestartJobRef(ctx, request)
 	if err == nil {
 		err = ref.ValidateSubmission(jobdb.SubmitJob{TenantId: request.Job.PriorJobKey.TenantId, JobID: request.Job.JobID, Cell: request.Job.Cell, CellRepo: request.Job.CellRepo})
 	}

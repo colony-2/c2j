@@ -23,7 +23,7 @@ func clearSubmissionEnv(t *testing.T) {
 }
 func setRouteContext(t *testing.T) {
 	t.Helper()
-	for k, v := range jobcontext.EnvForCurrent(jobcontext.Current{TenantID: "tenant", JobID: "parent", GoalID: "goal", InvocationSequence: 7, InvocationHash: "hash"}) {
+	for k, v := range jobcontext.EnvForCurrent(jobcontext.Current{TenantID: "tenant", JobID: "parent", InvocationSequence: 7, InvocationHash: "hash"}) {
 		t.Setenv(k, v)
 	}
 	for k, v := range jobcontext.EnvForChildJobBroker(jobcontext.ChildJobBroker{Endpoint: "https://worker.test:443/v1/child-jobs", Token: "token", SessionID: "session"}) {

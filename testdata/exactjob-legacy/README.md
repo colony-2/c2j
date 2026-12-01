@@ -1,15 +1,13 @@
 # Legacy committed receipt fixture
 
+Historical fixture for the retired c2j goal-write adapter. It is not a serving
+runtime or Verify dependency for c2j goal retirement. The active disposal tests
+use the SQLite and HTTP runtime from the root `go.mod` pin.
+
 This test module pins JobDB `v0.0.94-0.20261119021921-f885723cc03c`
 (`f885723cc03ce9c8b52365390dca9601109d2c7e`). The current module/SDK is unchanged.
 
-Run from the repository root:
-
-```sh
-go test -mod=readonly -count=1 -v -timeout=5m ./pkg/jobrecovery -run '^TestExactJob'
-```
-
-The harness builds this module with `GOWORK=off`, starts its unmodified legacy
+The former harness built this module with `GOWORK=off`, started its legacy
 HTTP/SQLite backend in a separate process, and seeds selected-submit and sharing
 restart receipts using its old SDK. c2j then replays the frozen requests using
 its current SDK wrapper and owner recovery client. Complete handles and decoded

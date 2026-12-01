@@ -24,11 +24,11 @@ func (rc *ResolutionContext) ApplyRestartPayload(raw json.RawMessage) error {
 		return nil
 	}
 	if raw[0] == '[' {
-		p, err := jobrestart.ParsePatch(raw)
+		p, err := jobrestart.ParseRetainedPatch(raw)
 		if err != nil {
 			return err
 		}
-		return rc.ApplyContextPatch(*p)
+		return rc.applyContextPatch(*p)
 	}
 	if raw[0] != '{' {
 		return fmt.Errorf("invalid stored restart patch shape")
@@ -53,11 +53,15 @@ func decodePatchDocument(raw []byte, dst any) error {
 // ApplyContextPatch stages every operation and ancestor update before publishing
 // changes. No live map or workspace base is touched on failure.
 func (rc *ResolutionContext) ApplyContextPatch(p task.ContextPatch) error {
-	if rc == nil {
-		return fmt.Errorf("nil resolution context")
-	}
 	if err := jobrestart.ValidatePatch(&p); err != nil {
 		return err
+	}
+	return rc.applyContextPatch(p)
+}
+
+func (rc *ResolutionContext) applyContextPatch(p task.ContextPatch) error {
+	if rc == nil {
+		return fmt.Errorf("nil resolution context")
 	}
 	if len(p) == 0 {
 		return nil
@@ -182,7 +186,7 @@ func (rc *ResolutionContext) ApplyContextPatch(p task.ContextPatch) error {
 		if err != nil {
 			return err
 		}
-		if err := jobrestart.ValidatePatchValue(data, reflect.TypeFor[contextual.JobContext]()); err != nil {
+		if err := jobrestart.ValidateRetainedPatchValue(data, reflect.TypeFor[contextual.JobContext]()); err != nil {
 			return err
 		}
 		var job contextual.JobContext
@@ -262,7 +266,7 @@ func validatePatchProjection(doc map[string]any) error {
 	if err != nil {
 		return err
 	}
-	if err := jobrestart.ValidatePatchValue(raw, reflect.TypeFor[contextual.JobContext]()); err != nil {
+	if err := jobrestart.ValidateRetainedPatchValue(raw, reflect.TypeFor[contextual.JobContext]()); err != nil {
 		return err
 	}
 	for _, name := range []string{"sequence", "states"} {

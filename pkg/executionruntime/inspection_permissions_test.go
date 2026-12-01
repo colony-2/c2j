@@ -140,7 +140,7 @@ func TestTaskInspectionUsesBackendReadPermissions(t *testing.T) {
 					require.Equal(t, h.JobKey.JobId, r.Job.ID)
 				})
 			}
-			server, err := childbroker.Start(scope, childbroker.Options{Current: jobcontext.Current{TenantID: "tenant", JobID: self.JobKey.JobId, GoalID: self.GoalID}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+			server, err := childbroker.Start(scope, childbroker.Options{Current: jobcontext.Current{TenantID: "tenant", JobID: self.JobKey.JobId}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 			require.NoError(t, err)
 			defer server.Close()
 			broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })

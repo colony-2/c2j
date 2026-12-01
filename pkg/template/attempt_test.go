@@ -2,10 +2,11 @@ package template
 
 import (
 	"encoding/json"
+	"testing"
+
 	"github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/cellref"
 	"github.com/colony-2/c2j/pkg/toolenv"
-	"testing"
 
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/recipe"
@@ -45,11 +46,11 @@ func TestRestartCloneIsolatesStateAndPublishesSharedWorkspaceCounters(t *testing
 
 func TestWorkspaceIdentitySurvivesRestartWithNewJobAndGoal(t *testing.T) {
 	original, err := NewRecipeResolutionContext(&contextual.GitCommitContext{}, nil, contextual.JobContext{
-		Workflow: contextual.WorkflowContext{JobID: "original", GoalID: "original-goal"},
+		Workflow: contextual.WorkflowContext{JobID: "original"},
 	})
 	require.NoError(t, err)
 	restarted, err := NewRecipeResolutionContext(&contextual.GitCommitContext{}, nil, contextual.JobContext{
-		Workflow: contextual.WorkflowContext{JobID: "replacement", GoalID: "new-goal"},
+		Workflow: contextual.WorkflowContext{JobID: "replacement"},
 	})
 	require.NoError(t, err)
 	first := original.NextWorkspaceID("workspace")

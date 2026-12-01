@@ -413,10 +413,10 @@ npx skills add colony-2/c2j
 
 ## Submitting Jobs
 
-To retain an existing open primary goal for fresh work, use `--goal ID` with
-`--job-id ID` and `--request-file PATH`. After an ambiguous response, replay the
-saved request with `--replay PATH`. See [selected goal submission](pkg/recipejob/SELECTED_GOALS.md)
-for authority, workspace routes and Go API examples.
+Submissions create independent jobs. To recover an ambiguous response for a
+prepared submission, use `--job-id ID` with `--request-file PATH` and replay the
+saved request with `--replay PATH` under the same authority. This does not replay
+a job's execution history; that is a read by tenant and exact job ID.
 
 
 ### Basic forms
@@ -455,7 +455,7 @@ It cannot be combined with a positional prompt or `inputs.prompt`, but other
 inputs can still be supplied through `--inputs-json` or `--inputs-file`. It
 leaves stdin available for subsequent interaction with `--run`.
 
-### Waiting for jobs, goals and time
+### Waiting for jobs and time
 
 Submit now and require all named dependencies and the optional earliest start
 time before execution:
@@ -463,10 +463,9 @@ time before execution:
 ```bash
 c2j submit "Clean up after both checks" --wait-job CHECK_A --wait-job CHECK_B
 c2j submit "Continue after this build succeeds" --wait-job-success BUILD
-c2j submit "Continue after the repair succeeds" --wait-goal REPAIR_GOAL
 c2j submit "Run this afternoon" --wait-until '1:30pm'
 c2j submit "Run in January" --wait-until '2027-01-01 12:20'
-c2j submit "Follow up later" --wait-job CHECK --wait-goal REPAIR_GOAL --wait-until 1h30m --json
+c2j submit "Follow up later" --wait-job CHECK --wait-job-success REPAIR --wait-until 1h30m --json
 ```
 
 `--wait-job` requires the exact job to reach any terminal outcome, including
@@ -475,11 +474,13 @@ to succeed; terminal failure prevents recipe execution and is recorded as a
 dependency failure. Retrying attempts, suspension and expired leases are not
 terminal completion. Another candidate cannot satisfy an exact-job wait.
 
-`--wait-goal` requires the goal's winning candidate to succeed. Failed or
-cancelled candidates leave an open goal pending, possibly indefinitely; a
-successful replacement can satisfy it. Explicit goal failure permanently fails
-the requirement without cancelling its candidates. This flag does not select
-the submitted job's own primary goal; `--goal` retains that separate meaning.
+Inspect a wait with `c2j job dependencies show CONSUMER WAIT`, list one
+consumer's retained wait history with `c2j job dependencies history CONSUMER`,
+or list currently pending waits on an exact producer with
+`c2j job dependencies pending TARGET`. List commands return one JSON page and
+accept `--page-size` and `--page-token`. Use the same authorized JobDB connection,
+tenant, and filters for subsequent pages. These diagnostics do not fall back to
+ambient JobDB credentials inside a task.
 
 Each dependency flag takes one literal ID and can be repeated. IDs are trimmed,
 commas remain literal, and identical requirements collapse in their original
@@ -513,7 +514,7 @@ availability, rather than immutable submission history.
 Submission returns immediately without a waiting CLI. With `--run`, the existing
 runner retries every five seconds and waits up to fifteen minutes by default.
 Prerequisites need another worker; timeout or interruption leaves the durable
-submission pending and does not fail an open prerequisite goal.
+submission pending and does not change the prerequisite job.
 
 Time submissions require updated c2j brokers/workers that preserve
 `available_at`. This checkout pins JobDB
@@ -1125,13 +1126,11 @@ context requires that broker, including legacy context without a version marker.
 If it is missing, submission fails before preparation or publication. Preserve
 the worker-provided environment or upgrade CLI and worker together; direct
 JobDB configuration and `--embed` cannot replace the broker. Valid worker
-context supplies the tenant, so broker submission (including selected requests and
-replay) needs no direct JobDB configuration. Optional direct configuration must
+context supplies the tenant, so broker submission and prepared-request replay need
+no direct JobDB configuration. Optional direct configuration must
 still be valid and match that tenant. Broker failures return errors without
 falling back to direct or embedded submission. `submit --run` requires matching
-direct configuration so it can execute the submitted job. Explicit primary-goal
-selection still requires operator authority; submit-only task grants do not
-allow it. See the
+direct configuration so it can execute the submitted job. See the
 [parent and child jobs guide](C2J_CHILD_JOBS_GUIDE.md) for setup, complete recipe
 examples, child listing, result handling, environment variables, and limits.
 

@@ -31,7 +31,7 @@ func TestExactJobPreparationVersionAndRejections(t *testing.T) {
 		_, err := PrepareRecipeJob(context.Background(), invalid, StartRecipeJobOptions{})
 		require.Error(t, err)
 	}
-	start.GoalID = "G"
+	require.NoError(t, json.Unmarshal([]byte(`{"goal_id":"G"}`), &start))
 	_, err = PrepareRecipeJob(context.Background(), start, StartRecipeJobOptions{})
 	require.ErrorContains(t, err, "goal selection")
 	_, err = RestartRecipeJob(context.Background(), nil, jobdb.JobKey{TenantId: "t", JobId: "source"}, "scope", nil, RestartOptions{Goal: "continue", RequestID: "id"})
@@ -49,23 +49,16 @@ func TestRecipeStatusAutomaticallySelectsHistoryFormat(t *testing.T) {
 	require.Equal(t, workflowctl.StatusHistoryVersion, persisted.StatusHistoryVersion)
 }
 
-// Format-1 reconciliation resends the original operation and validates its
-// complete receipt; it never strips mode or re-prepares mutable inputs.
-func TestExactJobLegacyDescriptorReplaysOriginal(t *testing.T) {
+func TestExactJobLegacyDescriptorRejectsWithoutChangingRequest(t *testing.T) {
 	t.Setenv("C2J_WRITE_EXECUTION_HOOK_POLICY", "true")
 	input := json.RawMessage(`{"tenantId":"t","recipe":"build","inputs":{"n":9007199254740993}}`)
 	d := Descriptor{Version: 1, Operation: "submit", Job: jobdb.SubmitJob{TenantId: "t", JobID: "reserved", GoalID: "original-goal", Cell: "app", CellRepo: "example.test/app"}, Input: input}
 	frozen, err := json.Marshal(d)
 	require.NoError(t, err)
-	request, err := d.Request()
-	require.NoError(t, err)
-	require.Equal(t, "original-goal", request.GoalID)
-	require.Equal(t, []byte(input), []byte(request.Data.GetDataOrPanic()))
 	capture := &captureSubmitter{}
 	_, err = d.Submit(context.Background(), capture)
-	require.ErrorIs(t, err, jobdb.ErrSubmissionReceiptUnavailable) // incomplete receipt is never reconstructed
-	require.Equal(t, "original-goal", capture.job.GoalID)
-	require.Equal(t, []byte(input), []byte(capture.job.Data.GetDataOrPanic()))
+	require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
+	require.Nil(t, capture.job.Data)
 	after, err := json.Marshal(d)
 	require.NoError(t, err)
 	require.Equal(t, frozen, after)
@@ -95,7 +88,7 @@ func TestHookPolicyWriteGate(t *testing.T) {
 			start.JobContext.InheritedPermissions.ChildHookLineage = &permissions.HookLineage{Repository: "example.test/forged"}
 			_, err = PrepareRecipeJob(ctx, start, StartRecipeJobOptions{})
 			require.ErrorContains(t, err, "assigned by the controller")
-			start.GoalID = "existing"
+			require.NoError(t, json.Unmarshal([]byte(`{"goal_id":"existing"}`), &start))
 			_, err = PrepareRecipeJob(ctx, start, StartRecipeJobOptions{})
 			require.ErrorContains(t, err, "goal selection is unsupported")
 		})

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/colony-2/c2j/pkg/jobsemantics"
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/colony-2/c2j/pkg/jobsemantics"
 
 	recipeartifacts "github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/contextual"
@@ -296,7 +297,7 @@ func (rc *ResolutionContext) TaskExecutionContext() contextual.TaskExecutionCont
 
 func (rc *ResolutionContext) templateExecutionContext() contextual.TaskExecutionContext {
 	current := rc.TaskExecutionContext()
-	current.Workflow.GoalID = "" // Preserve saved bytes/patches, omit live exports.
+	current.Workflow = current.Workflow.Live()
 	return current
 }
 

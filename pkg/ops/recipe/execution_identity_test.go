@@ -23,7 +23,6 @@ import (
 type childIdentityTask struct {
 	waitForChild bool
 	ids          []string
-	goals        []string
 	tasks        []string
 	attempts     []int
 }
@@ -47,7 +46,6 @@ func (w *childIdentityTask) RunTask(local context.Context, ctx workflow.TaskCont
 		return nil, fmt.Errorf("repeated submission changed child identity")
 	}
 	w.ids = append(w.ids, child.JobID)
-	w.goals = append(w.goals, child.GoalID)
 	w.tasks = append(w.tasks, ctx.InvocationID)
 	w.attempts = append(w.attempts, ctx.AttemptNumber)
 	if w.waitForChild {
@@ -98,13 +96,10 @@ func TestChildSubmissionIdentityAcrossExecutionRetries(t *testing.T) {
 				require.NotEmpty(t, task.tasks[0])
 				if boundary == "task" {
 					require.Equal(t, task.ids[0], task.ids[1])
-					require.Equal(t, task.goals[0], task.goals[1])
 					require.Equal(t, task.tasks[0], task.tasks[1])
 					require.Equal(t, []int{1, 2}, task.attempts)
 				} else {
 					require.NotEqual(t, task.ids[0], task.ids[1])
-					require.Empty(t, task.goals[0])
-					require.Empty(t, task.goals[1])
 					require.NotEqual(t, task.tasks[0], task.tasks[1])
 					require.Equal(t, []int{1, 1}, task.attempts)
 				}
@@ -144,7 +139,6 @@ func TestChildSubmissionIdentityAcrossSuspension(t *testing.T) {
 	require.Equal(t, workflow.JobRunCompleted, run().Status)
 	require.Len(t, task.ids, 2)
 	require.Equal(t, task.ids[0], task.ids[1])
-	require.Equal(t, task.goals[0], task.goals[1])
 	require.Equal(t, task.tasks[0], task.tasks[1])
 	require.Equal(t, []int{1, 1}, task.attempts, "resuming unfinished work is the same task attempt")
 }

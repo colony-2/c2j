@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/segmentio/ksuid"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/segmentio/ksuid"
 
 	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/pkg/jobdbschema"
@@ -134,7 +135,7 @@ func TestExactJobBackendIsolation(t *testing.T) {
 						return data, nil
 					}}
 					a := submit("A", producer.Name(), "")
-					task := &exactWaitTask{input: StartedJob{JobID: "A", GoalID: a.GoalID}, mode: mode}
+					task := &exactWaitTask{input: StartedJob{JobID: "A"}, mode: mode}
 					consumer := wf.ExecutionWorker{JobType: "consumer", Execute: func(c wf.ExecutionContext, in jobdb.JobData) (jobdb.JobData, error) {
 						return c.DoTask(wf.TaskCall{Site: "wait", TaskType: task.Name(), ContractVersion: 1, Command: []byte(`{}`)}, func(context.Context) (jobdb.TaskData, error) { return in, nil })
 					}}
@@ -192,7 +193,7 @@ func TestExactJobBackendIsolation(t *testing.T) {
 					before, err := rt.GetDependencyWait(ctx, waitKey)
 					require.NoError(t, err)
 					// Only an explicitly new target can collect B's output and artifact.
-					task.input = StartedJob{JobID: "B", GoalID: b.GoalID}
+					task.input = StartedJob{JobID: "B"}
 					task.mode = "result"
 					second := submit("explicit-B", consumer.Name(), "")
 					result := run(second, consumer, task)

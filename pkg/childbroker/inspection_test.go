@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/colony-2/jobdb/pkg/jobdb"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/colony-2/jobdb/pkg/jobdb"
 
 	"github.com/colony-2/c2j/pkg/jobcontext"
 	"github.com/colony-2/c2j/pkg/jobinspect"
@@ -35,7 +36,7 @@ func (p *inspectionProbe) Download(context.Context, jobinspect.Request) (io.Read
 // INS-020, INS-029: both endpoints require the same task authentication.
 func TestJobInspectionAuthentication(t *testing.T) {
 	probe := &inspectionProbe{}
-	server, err := Start(jobinspect.WithAPI(context.Background(), probe), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := Start(jobinspect.WithAPI(context.Background(), probe), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -75,7 +76,7 @@ func TestJobInspectionAuthentication(t *testing.T) {
 
 func TestJobEventsRejectScopeOverrides(t *testing.T) {
 	probe := &inspectionProbe{}
-	server, err := Start(jobinspect.WithAPI(context.Background(), probe), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := Start(jobinspect.WithAPI(context.Background(), probe), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -114,7 +115,7 @@ func (p *familyProbe) Inspect(_ context.Context, q jobinspect.Request) (*jobinsp
 }
 func TestFamilyHelperProtocolAndSafeErrors(t *testing.T) {
 	probe := &familyProbe{response: &jobinspect.Response{Version: 1, Family: &jobinspect.FamilyPage{Version: 1, Nodes: []jobinspect.FamilyNode{}}}}
-	server, err := Start(jobinspect.WithAPI(context.Background(), probe), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := Start(jobinspect.WithAPI(context.Background(), probe), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	broker, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })
@@ -156,7 +157,7 @@ func TestFamilyHelperProtocolAndSafeErrors(t *testing.T) {
 func TestFamilyHelperRejectsScopeOverrides(t *testing.T) {
 	rt := &familyBackendProbe{}
 	api := &jobinspect.Service{Tenant: "tenant", Runtime: rt}
-	server, err := Start(jobinspect.WithAPI(context.Background(), api), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
+	server, err := Start(jobinspect.WithAPI(context.Background(), api), Options{Current: jobcontext.Current{TenantID: "tenant", JobID: "job"}, Self: func() selfinfo.Info { return selfinfo.Unknown("") }})
 	require.NoError(t, err)
 	defer server.Close()
 	b, _, err := jobcontext.ChildJobBrokerFromEnv(func(k string) string { return server.Env()[k] })

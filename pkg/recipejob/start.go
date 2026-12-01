@@ -116,7 +116,6 @@ func BuildStartJob(req BuildStartJobRequest) (workflowctl.StartJob, error) {
 		Execution:    &initial,
 		TenantId:     tenantID,
 		JobID:        strings.TrimSpace(req.JobID),
-		GoalID:       req.GoalID,
 		RecipeName:   recipeName,
 		Inputs:       req.Inputs,
 		Artifacts:    append([]jobdb.Artifact(nil), req.Artifacts...),

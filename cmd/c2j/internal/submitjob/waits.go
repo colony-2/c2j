@@ -30,7 +30,6 @@ func (o *Options) AddWaitFlags(flags *pflag.FlagSet) {
 	}{
 		{WaitJob, "Require this exact job to reach any terminal outcome; repeatable"},
 		{WaitJobSuccess, "Require this exact job to succeed (terminal failure blocks execution); repeatable"},
-		{WaitGoal, "Unsupported: use --wait-job or --wait-job-success"},
 	} {
 		kind := flag.kind
 		flags.Var(&waitFlag{append: func(value string) { o.Waits = append(o.Waits, Wait{Kind: kind, ID: value}) }}, string(kind), flag.help)

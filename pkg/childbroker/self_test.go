@@ -18,7 +18,7 @@ import (
 )
 
 func TestInspectWithoutSubmitPermission(t *testing.T) {
-	current := jobcontext.Current{TenantID: "tenant", JobID: "job", GoalID: "goal"}
+	current := jobcontext.Current{TenantID: "tenant", JobID: "job"}
 	redactor := secrets.NewRedactor()
 	require.NoError(t, redactor.Register("private-value"))
 	var calls atomic.Int32

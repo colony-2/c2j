@@ -133,7 +133,7 @@ func TestSubmissionWaitBrokerLeaseRoutes(t *testing.T) {
 					lease, err = f.wire.ImportLease(f.ctx, capability)
 					require.NoError(t, err)
 				}
-				current := jobcontext.Current{TenantID: "waits", JobID: "parent", GoalID: parent.GoalID, InvocationHash: "invocation"}
+				current := jobcontext.Current{TenantID: "waits", JobID: "parent", InvocationHash: "invocation"}
 				ctx := jobref.WithScope(f.ctx, jobref.Scope{ResolveCell: cellref.Registry(f.db, "waits")})
 				broker, err := childbroker.Start(ctx, childbroker.Options{Current: current, Submitter: waitLeaseSubmitter{lease}})
 				require.NoError(t, err)

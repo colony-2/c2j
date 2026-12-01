@@ -272,22 +272,28 @@ func TestExactJobSchema(t *testing.T) {
 	}
 }
 
-func TestGoalSelectionPreservesSchemaRouting(t *testing.T) {
-	for _, goal := range []string{"", "selected"} {
-		job := jobdb.SubmitJob{GoalID: goal}
-		if err := SetSubmitJobSchema(&job); err != nil {
-			t.Fatal(err)
-		}
-		hash, err := Hash()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if job.Schema.Hash != hash {
-			t.Fatal("wrong selector")
-		}
-		if (len(job.Schema.Schema) != 0) != (goal != "") {
-			t.Fatal("changed inline schema routing")
-		}
+func TestExactJobSchemaRouting(t *testing.T) {
+	hash, err := Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := jobdb.SubmitJob{}
+	if err := SetSubmitJobSchema(&job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Schema == nil || job.Schema.Hash != hash || len(job.Schema.Schema) != 0 {
+		t.Fatalf("ordinary submission must use a hash-only selector, got %+v", job.Schema)
+	}
+	restart := jobdb.SubmitRestartJob{}
+	if err := SetSubmitRestartJobSchema(&restart); err != nil {
+		t.Fatal(err)
+	}
+	if restart.Schema == nil || restart.Schema.Hash != hash || len(restart.Schema.Schema) != 0 {
+		t.Fatalf("independent restart must use a hash-only selector, got %+v", restart.Schema)
+	}
+	retired := jobdb.SubmitJob{GoalID: "selected"}
+	if err := SetSubmitJobSchema(&retired); !errors.Is(err, jobdb.ErrPrimaryGoalSelectionUnsupported) || retired.Schema != nil {
+		t.Fatalf("retired selection must reject before routing, got selector %+v and error %v", retired.Schema, err)
 	}
 }
 

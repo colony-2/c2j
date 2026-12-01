@@ -82,11 +82,11 @@ func TestExactJobRestartReplayRepositoryAssertion(t *testing.T) {
 		for _, goal := range []string{"", "historical-goal"} {
 			t.Run(test.name+"/goal="+goal, func(t *testing.T) {
 				request := jobdb.SubmitRestartJobRequest{RequestID: "original-request", Job: jobdb.SubmitRestartJob{
-					PriorJobKey: jobdb.JobKey{TenantId: "t", JobId: "prior"}, JobID: "reserved", Cell: "app", CellRepo: test.assertion, ShareGoal: true,
+					PriorJobKey: jobdb.JobKey{TenantId: "t", JobId: "prior"}, JobID: "reserved", Cell: "app", CellRepo: test.assertion,
 				}}
 				frozen, err := json.Marshal(request)
 				require.NoError(t, err)
-				submitter := &frozenRestartReceipt{ref: jobref.Ref{TenantID: "t", JobID: "reserved", Cell: "app", CellID: "cell", CellRepo: test.receipt, GoalID: goal}}
+				submitter := &frozenRestartReceipt{ref: jobref.Ref{TenantID: "t", JobID: "reserved", Cell: "app", CellID: "cell", CellRepo: test.receipt}}
 				_, err = ReplayRestartJob(context.Background(), submitter, request)
 				if test.reject {
 					require.ErrorContains(t, err, "receipt repository mismatch")

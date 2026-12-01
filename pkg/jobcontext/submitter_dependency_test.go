@@ -18,6 +18,5 @@ func TestSubmitterDependencyMerge(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []StartedJobContext{marked, sibling}, out.Items)
 		require.Equal(t, []string{"a", "b"}, out.JobIDs)
-		require.Empty(t, out.GoalIDs)
 	}
 }

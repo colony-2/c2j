@@ -33,7 +33,7 @@ func TestWaitValidation(t *testing.T) {
 		require.Error(t, opts.Validate(), "%v", waits)
 	}
 	for _, args := range [][]string{
-		{"--wait-job="}, {"--wait-job-success="}, {"--wait-goal="}, {"--wait-until="},
+		{"--wait-job="}, {"--wait-job-success="}, {"--wait-until="},
 		{"--wait-until=1h", "--wait-until=1h"}, {"--wait-until=", "--wait-until="},
 	} {
 		opts := Options{TenantID: "t", SWFURL: "http://test"}
@@ -47,4 +47,8 @@ func TestWaitValidation(t *testing.T) {
 			require.Error(t, opts.Validate())
 		}
 	}
+	opts := Options{}
+	flags := pflag.NewFlagSet("waits", pflag.ContinueOnError)
+	opts.AddWaitFlags(flags)
+	require.ErrorContains(t, flags.Parse([]string{"--wait-goal="}), "unknown flag")
 }

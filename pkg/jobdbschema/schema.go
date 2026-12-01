@@ -1308,7 +1308,6 @@ type WorkflowEngine struct {
 	Registry jobdb.JobSchemaRegistry
 	// Recovery is optional and owner-scoped. Only frozen historical requests
 	// select it; fresh and lease submissions retain their normal paths.
-	Recovery jobref.HistoricalRecovery
 }
 
 func Schema() json.RawMessage {
@@ -1331,14 +1330,12 @@ func Selector() (*jobdb.JobSchemaSelector, error) {
 }
 
 func SetSubmitJobSchema(job *jobdb.SubmitJob) error {
+	if job.GoalID != "" {
+		return jobdb.ErrPrimaryGoalSelectionUnsupported
+	}
 	selector, err := Selector()
 	if err != nil {
 		return err
-	}
-	// Selected requests carry the immutable schema alongside its hash so the
-	// dedicated HTTP operation never needs an ordinary schema-miss retry.
-	if job.GoalID != "" {
-		selector.Schema = Schema()
 	}
 	job.Schema = selector
 	return nil
@@ -1365,6 +1362,9 @@ func Register(ctx context.Context, registry jobdb.JobSchemaRegistry, tenantID st
 }
 
 func (s Submitter) SubmitJob(ctx context.Context, job jobdb.SubmitJob) (jobdb.JobHandle, error) {
+	if job.GoalID != "" {
+		return jobdb.JobHandle{}, jobdb.ErrPrimaryGoalSelectionUnsupported
+	}
 	if s.JobSubmitter == nil {
 		return jobdb.JobHandle{}, errors.New("submit c2j job: submitter is nil")
 	}
@@ -1390,6 +1390,9 @@ func (s Submitter) SubmitJob(ctx context.Context, job jobdb.SubmitJob) (jobdb.Jo
 }
 
 func (s Submitter) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJobRequest) (jobdb.JobHandle, error) {
+	if req.Job.ShareGoal {
+		return jobdb.JobHandle{}, jobdb.ErrJobGoalSemanticsUnsupported
+	}
 	if s.RestartSubmitter == nil {
 		return jobdb.JobHandle{}, errors.New("submit c2j restart job: submitter is nil")
 	}
@@ -1415,6 +1418,9 @@ func (s Submitter) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestart
 }
 
 func (e WorkflowEngine) SubmitJob(ctx context.Context, job jobdb.SubmitJob) (jobdb.JobHandle, error) {
+	if job.GoalID != "" {
+		return jobdb.JobHandle{}, jobdb.ErrPrimaryGoalSelectionUnsupported
+	}
 	if job.JobType != "recipe" || job.Schema == nil {
 		if err := executioncatalog.CheckSubmission(ctx, job); err != nil {
 			return jobdb.JobHandle{}, err
@@ -1428,6 +1434,9 @@ func (e WorkflowEngine) SubmitJob(ctx context.Context, job jobdb.SubmitJob) (job
 }
 
 func (e WorkflowEngine) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJobRequest) (jobdb.JobHandle, error) {
+	if req.Job.ShareGoal {
+		return jobdb.JobHandle{}, jobdb.ErrJobGoalSemanticsUnsupported
+	}
 	if req.Job.Schema == nil {
 		if err := executioncatalog.CheckRestart(ctx, req); err != nil {
 			return jobdb.JobHandle{}, err
@@ -1456,11 +1465,7 @@ func (e WorkflowEngine) SubmitJobRef(ctx context.Context, job jobdb.SubmitJob) (
 	if err != nil {
 		return jobref.Ref{}, err
 	}
-	ref, err := jobref.FromHandle(h)
-	if job.GoalID != "" {
-		err = ref.ValidateSelected(job)
-	}
-	return ref, err
+	return jobref.FromHandle(h)
 }
 func (e WorkflowEngine) SubmitRestartJobRef(ctx context.Context, req jobdb.SubmitRestartJobRequest) (jobref.Ref, error) {
 	h, err := e.SubmitRestartJob(ctx, req)
@@ -1470,12 +1475,8 @@ func (e WorkflowEngine) SubmitRestartJobRef(ctx context.Context, req jobdb.Submi
 	return jobref.FromHandle(h)
 }
 
-func (e WorkflowEngine) GetGoal(ctx context.Context, key jobdb.GoalKey) (jobdb.GoalInfo, error) {
-	return jobdb.GoalInfo{}, fmt.Errorf("goal operations are unsupported; select an exact job")
-}
-
-// ClearCrashConcern exposes operator recovery through the same caller-owned
-// runtime used for goal lifecycle management. It does not restart the job.
+// ClearCrashConcern exposes operator recovery through the caller-owned runtime.
+// It does not restart the job.
 func (e WorkflowEngine) ClearCrashConcern(ctx context.Context, req jobdb.ClearCrashConcernRequest) error {
 	if err := req.Validate(); err != nil {
 		return err
@@ -1494,18 +1495,11 @@ func (e WorkflowEngine) GetDependencyWait(ctx context.Context, key jobdb.Depende
 		GetDependencyWait(context.Context, jobdb.DependencyWaitKey) (jobdb.DependencyWaitInfo, error)
 	})
 	if !ok {
-		return jobdb.DependencyWaitInfo{}, fmt.Errorf("goal runtime unavailable")
+		return jobdb.DependencyWaitInfo{}, fmt.Errorf("dependency wait lookup unavailable")
 	}
 	return rt.GetDependencyWait(ctx, key)
 }
 
-func (e WorkflowEngine) FailGoal(ctx context.Context, req jobdb.FailGoalRequest) (jobdb.GoalInfo, error) {
-	return jobdb.GoalInfo{}, fmt.Errorf("goal operations are unsupported; select an exact job")
-}
-
-func (e WorkflowEngine) ListGoals(ctx context.Context, req jobdb.ListGoalsRequest) (jobdb.ListGoalsResponse, error) {
-	return jobdb.ListGoalsResponse{}, fmt.Errorf("goal operations are unsupported; select an exact job")
-}
 func (e WorkflowEngine) ListDependencyWaits(ctx context.Context, req jobdb.ListDependencyWaitsRequest) (jobdb.ListDependencyWaitsResponse, error) {
 	if req.Target != nil && req.Target.GoalID != "" {
 		return jobdb.ListDependencyWaitsResponse{}, fmt.Errorf("goal targets are unsupported")
@@ -1514,7 +1508,7 @@ func (e WorkflowEngine) ListDependencyWaits(ctx context.Context, req jobdb.ListD
 		ListDependencyWaits(context.Context, jobdb.ListDependencyWaitsRequest) (jobdb.ListDependencyWaitsResponse, error)
 	})
 	if !ok {
-		return jobdb.ListDependencyWaitsResponse{}, fmt.Errorf("goal runtime unavailable")
+		return jobdb.ListDependencyWaitsResponse{}, fmt.Errorf("dependency wait history unavailable")
 	}
 	return rt.ListDependencyWaits(ctx, req)
 }
@@ -1557,23 +1551,4 @@ func (e WorkflowEngine) RetireCell(ctx context.Context, req jobdb.RetireCellRequ
 		return jobdb.Cell{}, fmt.Errorf("cell registry unavailable")
 	}
 	return rt.RetireCell(ctx, req)
-}
-
-func (e WorkflowEngine) ReplaySubmitJobRef(ctx context.Context, job jobdb.SubmitJob) (jobref.Ref, error) {
-	if e.Recovery != nil {
-		if err := executioncatalog.CheckSubmission(ctx, job); err != nil {
-			return jobref.Ref{}, err
-		}
-		return e.Recovery.ReplaySubmitJobRef(ctx, job)
-	}
-	return e.SubmitJobRef(ctx, job)
-}
-func (e WorkflowEngine) ReplayRestartJobRef(ctx context.Context, request jobdb.SubmitRestartJobRequest) (jobref.Ref, error) {
-	if e.Recovery != nil {
-		if err := executioncatalog.CheckRestart(ctx, request); err != nil {
-			return jobref.Ref{}, err
-		}
-		return e.Recovery.ReplayRestartJobRef(ctx, request)
-	}
-	return e.SubmitRestartJobRef(ctx, request)
 }

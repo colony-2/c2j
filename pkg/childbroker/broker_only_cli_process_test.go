@@ -126,7 +126,7 @@ func brokerOnlyFixtureWithAuthority(t *testing.T, binary string, privileged bool
 		// A selected successor requires the prior candidate to be terminal.
 		require.NoError(t, f.rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: src.Key()}))
 	}
-	f.current = jobcontext.Current{TenantID: brokerOnlyTenant, JobID: "source", GoalID: src.GoalID, CellID: src.CellID, CellRepo: src.CellRepo, JobType: starter.RecipeJobType, OpType: "command_execution", OpStep: "submit", OpTaskType: "activity:command_execution", CellName: "app", RepositorySource: celltest.Repo(f.root), GitRef: "main", InvocationPath: "sequence.submit", InvocationSequence: 7, InvocationHash: "invocation"}
+	f.current = jobcontext.Current{TenantID: brokerOnlyTenant, JobID: "source", CellID: src.CellID, CellRepo: src.CellRepo, JobType: starter.RecipeJobType, OpType: "command_execution", OpStep: "submit", OpTaskType: "activity:command_execution", CellName: "app", RepositorySource: celltest.Repo(f.root), GitRef: "main", InvocationPath: "sequence.submit", InvocationSequence: 7, InvocationHash: "invocation"}
 	profile, err := gitprofile.NewScope(ctx, gitprofile.Selection{Explicit: true}, jobdb.ConfigurationSnapshot{}, nil, binary)
 	require.NoError(t, err)
 	t.Cleanup(profile.Close)
@@ -175,7 +175,7 @@ func brokerOnlyFixtureWithAuthority(t *testing.T, binary string, privileged bool
 			case "incomplete":
 				_, _ = w.Write([]byte(`{}`))
 			case "wrong-receipt":
-				_ = json.NewEncoder(w).Encode(SubmitResponse{Cell: "app", CellID: f.source.CellID, CellRepo: f.source.CellRepo, TenantID: "wrong", JobID: f.lastRequest.Start.JobID, GoalID: f.source.GoalID, Recipe: "broker_only"})
+				_ = json.NewEncoder(w).Encode(SubmitResponse{Cell: "app", CellID: f.source.CellID, CellRepo: f.source.CellRepo, TenantID: "wrong", JobID: f.lastRequest.Start.JobID, Recipe: "broker_only"})
 			case "malformed":
 				_, _ = w.Write([]byte(`{"broken":`))
 			case "denied":
@@ -275,16 +275,12 @@ func (f *brokerOnlyFixture) inventory(n int) {
 		return nil
 	}))
 }
-func (f *brokerOnlyFixture) checkSubmission(raw []byte, goal string) SubmitResponse {
+func (f *brokerOnlyFixture) checkSubmission(raw []byte) SubmitResponse {
 	f.t.Helper()
 	var ref SubmitResponse
 	require.NoError(f.t, json.Unmarshal(raw, &ref), string(raw))
-	require.Equal(f.t, SubmitResponse{Cell: "app", CellID: f.source.CellID, CellRepo: f.source.CellRepo, TenantID: brokerOnlyTenant, JobID: ref.JobID, GoalID: ref.GoalID, Recipe: "broker_only"}, ref)
+	require.Equal(f.t, SubmitResponse{Cell: "app", CellID: f.source.CellID, CellRepo: f.source.CellRepo, TenantID: brokerOnlyTenant, JobID: ref.JobID, Recipe: "broker_only"}, ref)
 	require.NotEmpty(f.t, ref.JobID)
-	require.Empty(f.t, ref.GoalID)
-	if goal != "" {
-		require.Empty(f.t, ref.GoalID)
-	}
 	key := jobdb.JobKey{TenantId: ref.TenantID, JobId: ref.JobID}
 	chapters, err := f.rt.ListChapters(f.ctx, jobdb.ListChaptersRequest{JobKey: key})
 	require.NoError(f.t, err)
@@ -353,7 +349,7 @@ func TestBrokerOnlyCLI(t *testing.T) {
 		args := append(f.args(), "--jobdb", trap.URL+"/"+brokerOnlyTenant)
 		out, err := f.run(args, nil)
 		require.NoError(t, err, string(out))
-		f.checkSubmission(out, "")
+		f.checkSubmission(out)
 		require.Zero(t, calls.Load())
 	})
 	brokerOnlyPositiveCases(t, binary)
@@ -363,7 +359,7 @@ func TestBrokerOnlyCLI(t *testing.T) {
 		f := newBrokerOnlyFixture(t, binary)
 		out, err := f.run(f.args(), nil)
 		require.NoError(t, err, string(out))
-		f.checkSubmission(out, "")
+		f.checkSubmission(out)
 		require.EqualValues(t, 1, f.publications.Load())
 	})
 }
@@ -389,7 +385,7 @@ func (f *brokerOnlyFixture) retained() []byte {
 	require.NoError(f.t, os.WriteFile(f.request, raw, 0600))
 	return raw
 }
-func (f *brokerOnlyFixture) selectedArgs() []string {
+func (f *brokerOnlyFixture) retainedArgs() []string {
 	return append(f.args(), "--job-id", "dest", "--request-file", f.request)
 }
 func (f *brokerOnlyFixture) assertUnchanged(raw []byte) {
@@ -399,10 +395,10 @@ func (f *brokerOnlyFixture) assertUnchanged(raw []byte) {
 	require.Equal(f.t, raw, after)
 }
 func brokerOnlyPositiveCases(t *testing.T, binary string) {
-	for _, mode := range []string{"incoming", "current", "selected", "lost-response"} {
+	for _, mode := range []string{"incoming", "current", "retained", "lost-response"} {
 		t.Run(mode, func(t *testing.T) {
 			var f *brokerOnlyFixture
-			if mode == "selected" || mode == "lost-response" {
+			if mode == "retained" || mode == "lost-response" {
 				f = newPrivilegedBrokerOnlyFixture(t, binary)
 			} else {
 				f = newBrokerOnlyFixture(t, binary)
@@ -420,7 +416,7 @@ func brokerOnlyPositiveCases(t *testing.T, binary string) {
 				}
 				args = append(args, flag)
 			} else {
-				args = append(f.selectedArgs(), "--from-workspace-now")
+				args = append(f.retainedArgs(), "--from-workspace-now")
 				f.loseResponse = mode == "lost-response"
 				f.beforePublish = func() {
 					raw, err := os.ReadFile(f.request)
@@ -453,11 +449,7 @@ func brokerOnlyPositiveCases(t *testing.T, binary string) {
 				f.inventory(1)
 			} else {
 				require.NoError(t, err, string(out))
-				goal := ""
-				if mode == "selected" {
-					goal = f.source.GoalID
-				}
-				f.checkSubmission(out, goal)
+				f.checkSubmission(out)
 			}
 			require.Equal(t, beforeHead, f.git("rev-parse", "HEAD"))
 			require.Equal(t, beforeStatus, f.git("status", "--porcelain=v1"))
@@ -498,7 +490,7 @@ func brokerOnlyPositiveCases(t *testing.T, binary string) {
 				f.loseResponse = false
 				out, err = f.run([]string{"--replay", f.request, "--json"}, nil)
 				require.NoError(t, err, string(out))
-				f.checkSubmission(out, f.source.GoalID)
+				f.checkSubmission(out)
 				f.assertUnchanged(raw)
 				require.EqualValues(t, 1, f.preparations.Load())
 				require.EqualValues(t, 2, f.publications.Load())
@@ -535,15 +527,15 @@ func (f *brokerOnlyFixture) artifact(ref SubmitResponse, name string) jobdb.Arti
 }
 
 func brokerOnlyNegativeCases(t *testing.T, binary string) {
-	for _, path := range []string{"ordinary", "selected", "replay"} {
+	for _, path := range []string{"ordinary", "retained", "replay"} {
 		t.Run("reject-"+path, func(t *testing.T) {
 			for _, fault := range []string{"missing-current", "partial-current", "bad-sequence", "bad-version", "partial-broker", "missing-broker", "invalid-endpoint", "unavailable", "bad-token", "bad-session", "denied", "error", "malformed", "incomplete", "wrong-receipt", "invalid-direct", "invalid-project", "tenant-mismatch", "embedded-mismatch", "run"} {
 				t.Run(fault, func(t *testing.T) {
 					f := newBrokerOnlyFixture(t, binary)
 					args := f.args()
 					var retained []byte
-					if path == "selected" {
-						args = f.selectedArgs()
+					if path == "retained" {
+						args = f.retainedArgs()
 					}
 					if path == "replay" {
 						retained = f.retained()
@@ -630,7 +622,7 @@ func brokerOnlyNegativeCases(t *testing.T, binary string) {
 						require.Zero(t, f.attempts.Load())
 						require.Zero(t, f.preparations.Load())
 						require.Zero(t, f.publications.Load())
-						if path == "selected" {
+						if path == "retained" {
 							_, err = os.Stat(f.request)
 							require.True(t, os.IsNotExist(err))
 						}
@@ -665,10 +657,10 @@ func brokerOnlyNegativeCases(t *testing.T, binary string) {
 			case "repo-mismatch":
 				args = append(args, "--cell-repo", "example.test/wrong")
 			case "retention-exists":
-				args = f.selectedArgs()
+				args = f.retainedArgs()
 				require.NoError(t, os.WriteFile(f.request, []byte("existing"), 0600))
 			case "retention-directory":
-				args = f.selectedArgs()
+				args = f.retainedArgs()
 				require.NoError(t, os.Mkdir(f.request, 0700))
 			}
 			out, err := f.run(args, nil)

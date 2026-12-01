@@ -15,6 +15,14 @@ import (
 // ParsePatch is the shared public ingress contract. Stored legacy objects are
 // decoded only by the runtime's persisted-payload reader.
 func ParsePatch(raw []byte) (*task.ContextPatch, error) {
+	return parsePatch(raw, false)
+}
+
+func ParseRetainedPatch(raw []byte) (*task.ContextPatch, error) {
+	return parsePatch(raw, true)
+}
+
+func parsePatch(raw []byte, retained bool) (*task.ContextPatch, error) {
 	var patch task.ContextPatch
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if err := d.Decode(&patch); err != nil {
@@ -23,13 +31,17 @@ func ParsePatch(raw []byte) (*task.ContextPatch, error) {
 	if err := d.Decode(new(any)); err != io.EOF {
 		return nil, fmt.Errorf("patch must contain exactly one JSON document")
 	}
-	if err := ValidatePatch(&patch); err != nil {
+	if err := validatePatch(&patch, retained); err != nil {
 		return nil, err
 	}
 	return &patch, nil
 }
 
 func ValidatePatch(patch *task.ContextPatch) error {
+	return validatePatch(patch, false)
+}
+
+func validatePatch(patch *task.ContextPatch, retained bool) error {
 	if patch == nil {
 		return nil
 	}
@@ -43,12 +55,12 @@ func ValidatePatch(patch *task.ContextPatch) error {
 		return err
 	}
 	for i, op := range checked {
-		typ, err := PatchPathType(op.Path)
+		typ, err := patchPathType(op.Path, retained)
 		if err != nil {
 			return fmt.Errorf("operation %d path: %w", i, err)
 		}
 		if op.Op == "move" || op.Op == "copy" {
-			if _, err := PatchPathType(op.From); err != nil {
+			if _, err := patchPathType(op.From, retained); err != nil {
 				return fmt.Errorf("operation %d from: %w", i, err)
 			}
 			if op.Op == "move" && strings.HasPrefix(op.Path, op.From+"/") {
@@ -56,7 +68,7 @@ func ValidatePatch(patch *task.ContextPatch) error {
 			}
 		}
 		if typ != nil && len(op.Value) > 0 {
-			if err := ValidatePatchValue(op.Value, typ); err != nil {
+			if err := validatePatchValue(op.Value, typ, retained); err != nil {
 				return fmt.Errorf("operation %d value: %w", i, err)
 			}
 		}
@@ -95,6 +107,10 @@ func PointerTokens(path string) ([]string, error) {
 // PatchPathType authorizes reads as well as writes and returns a typed target
 // when the path addresses context. Output values are extensible JSON.
 func PatchPathType(path string) (reflect.Type, error) {
+	return patchPathType(path, false)
+}
+
+func patchPathType(path string, retained bool) (reflect.Type, error) {
 	tokens, err := PointerTokens(path)
 	if err != nil {
 		return nil, err
@@ -106,6 +122,9 @@ func PatchPathType(path string) (reflect.Type, error) {
 		}
 		return nil, nil
 	case "context":
+		if retained && len(tokens) == 3 && tokens[1] == "workflow" && tokens[2] == "goal_id" {
+			return reflect.TypeFor[string](), nil
+		}
 		if len(tokens) < 2 {
 			return nil, fmt.Errorf("context container is not editable")
 		}
@@ -159,7 +178,15 @@ func PatchPathType(path string) (reflect.Type, error) {
 
 // ValidatePatchValue checks unknown typed fields even for custom unmarshallers.
 func ValidatePatchValue(raw json.RawMessage, typ reflect.Type) error {
-	if err := validateTypedJSON(raw, typ, "context"); err != nil {
+	return validatePatchValue(raw, typ, false)
+}
+
+func ValidateRetainedPatchValue(raw json.RawMessage, typ reflect.Type) error {
+	return validatePatchValue(raw, typ, true)
+}
+
+func validatePatchValue(raw json.RawMessage, typ reflect.Type, retained bool) error {
+	if err := validateTypedJSON(raw, typ, "context", retained); err != nil {
 		return err
 	}
 	dst := reflect.New(typ).Interface()
@@ -171,7 +198,7 @@ func ValidatePatchValue(raw json.RawMessage, typ reflect.Type) error {
 
 // Walk typed structures explicitly: custom JSON unmarshallers must not silently
 // discard unsupported keys. Map keys remain extensible, map values stay typed.
-func validateTypedJSON(raw json.RawMessage, typ reflect.Type, path string) error {
+func validateTypedJSON(raw json.RawMessage, typ reflect.Type, path string, retained bool) error {
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil
 	} // merge deletion
@@ -185,6 +212,9 @@ func validateTypedJSON(raw json.RawMessage, typ reflect.Type, path string) error
 			return fmt.Errorf("%s must be an object: %w", path, err)
 		}
 		fields := map[string]reflect.Type{}
+		if retained && typ == reflect.TypeFor[contextual.WorkflowContext]() {
+			fields["goal_id"] = reflect.TypeFor[string]()
+		}
 		for i := 0; i < typ.NumField(); i++ {
 			field := typ.Field(i)
 			if !field.IsExported() {
@@ -204,7 +234,7 @@ func validateTypedJSON(raw json.RawMessage, typ reflect.Type, path string) error
 			if !ok {
 				return fmt.Errorf("unsupported patch field %s.%s", path, key)
 			}
-			if err := validateTypedJSON(value, field, path+"."+key); err != nil {
+			if err := validateTypedJSON(value, field, path+"."+key, retained); err != nil {
 				return err
 			}
 		}
@@ -214,7 +244,7 @@ func validateTypedJSON(raw json.RawMessage, typ reflect.Type, path string) error
 			return fmt.Errorf("%s must be an object: %w", path, err)
 		}
 		for key, value := range object {
-			if err := validateTypedJSON(value, typ.Elem(), path+"."+key); err != nil {
+			if err := validateTypedJSON(value, typ.Elem(), path+"."+key, retained); err != nil {
 				return err
 			}
 		}
@@ -228,7 +258,7 @@ func validateTypedJSON(raw json.RawMessage, typ reflect.Type, path string) error
 			return fmt.Errorf("%s must be an array: %w", path, err)
 		}
 		for _, value := range array {
-			if err := validateTypedJSON(value, typ.Elem(), path+"[]"); err != nil {
+			if err := validateTypedJSON(value, typ.Elem(), path+"[]", retained); err != nil {
 				return err
 			}
 		}

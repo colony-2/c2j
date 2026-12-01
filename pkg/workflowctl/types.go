@@ -54,7 +54,6 @@ type StartJob struct {
 	AvailableAt *time.Time `json:"available_at,omitempty"`
 	// Title labels the job metadata without adding a recipe input.
 	Title        string                 `json:"title,omitempty"`
-	GoalID       string                 `json:"goal_id,omitempty"`
 	Cell         string                 `json:"cell"`
 	CellRepo     string                 `json:"cell_repo,omitempty"`
 	Dependencies []jobdb.Dependency     `json:"dependencies,omitempty"`
@@ -70,6 +69,7 @@ type StartJob struct {
 	GitRef       string                 `json:"git,omitempty"`
 	SubmittedAt  *time.Time             `json:"submitted_at,omitempty"`
 	InputHash    string                 `json:"input_hash,omitempty"`
+	retiredGoal  bool
 }
 
 type JobItem struct {
