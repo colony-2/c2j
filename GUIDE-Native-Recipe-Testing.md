@@ -537,7 +537,9 @@ Internal preparation tasks also need explicit allowance. Forbidden attempts are
 recorded and rejected before the guarded worker or native callback runs.
 Permission-denied attempts remain visible when dispatch policy allows them.
 The report includes trusted native job/invocation/attempt/result ordinals,
-allowed/denied/failed/finished flags, and `dispatch_complete`. Native review
+allowed/denied/failed/finished flags, and `dispatch_complete`. Dispatch evidence
+is complete only after drain, with no unfinished or dropped attempts. If drain
+times out, the case fails and retains a partial dispatch report. Native review
 collection persisted by the workflow may not be a worker dispatch; its stored
 receipt appears in successful task snapshots instead. This coverage does not
 observe arbitrary HTTP calls or subprocess internals. `max_attempts` defaults to
@@ -950,8 +952,9 @@ position; the source stays failed. This fixture contract adds no restart grant
 to workers and no production API.
 
 Stop closes admission, cancels only worker execution and joins the engine's
-lease runners and keepalives. Reopen requires stopped workers, closes storage,
-opens the same paths and reconstructs runtime-bound readers. Start constructs
+lease runners and keepalives, then waits for task callbacks to exit. Reopen
+requires stopped workers, closes storage, opens the same paths and reconstructs
+runtime-bound readers. Start constructs
 fresh workers, dependencies and input services. Duplicate/incompatible
 transitions fail. Parent cancellation and the original case deadline remain
 effective across every session.

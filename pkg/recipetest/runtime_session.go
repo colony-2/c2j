@@ -3,13 +3,14 @@ package recipetest
 import (
 	"context"
 	"fmt"
-	"github.com/colony-2/c2j/pkg/input/historybridge"
+	"sync"
 
 	"github.com/colony-2/c2j/internal/dispatchtest"
 	"github.com/colony-2/c2j/internal/includetest"
 	"github.com/colony-2/c2j/internal/scenariotest"
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/executionruntime"
+	"github.com/colony-2/c2j/pkg/input/historybridge"
 	"github.com/colony-2/c2j/pkg/jobdbschema"
 	coreops "github.com/colony-2/c2j/pkg/ops"
 	"github.com/colony-2/c2j/pkg/worker/compiler"
@@ -23,6 +24,52 @@ type workerSession struct {
 	engine jobworkflow.Engine
 	cancel context.CancelFunc
 	done   chan struct{}
+	tasks  taskDrain
+}
+
+// taskDrain joins task callbacks that JobDB may detach when a lease is canceled.
+// Once sealed, a late callback cannot start touching the session's fixtures.
+type taskDrain struct {
+	mu     sync.Mutex
+	active int
+	done   chan struct{}
+}
+
+func (drain *taskDrain) seal() <-chan struct{} {
+	drain.mu.Lock()
+	defer drain.mu.Unlock()
+	if drain.done == nil {
+		drain.done = make(chan struct{})
+		if drain.active == 0 {
+			close(drain.done)
+		}
+	}
+	return drain.done
+}
+
+type sessionTaskWorker struct {
+	jobworkflow.TaskWorker
+	drain *taskDrain
+}
+
+func (worker sessionTaskWorker) Run(tc jobworkflow.TaskContext, input jobdb.TaskData) (jobdb.TaskData, error) {
+	drain := worker.drain
+	drain.mu.Lock()
+	if drain.done != nil {
+		drain.mu.Unlock()
+		return nil, context.Canceled
+	}
+	drain.active++
+	drain.mu.Unlock()
+	defer func() {
+		drain.mu.Lock()
+		defer drain.mu.Unlock()
+		drain.active--
+		if drain.done != nil && drain.active == 0 {
+			close(drain.done)
+		}
+	}()
+	return worker.TaskWorker.Run(tc, input)
 }
 
 func (f *runtimeFixture) buildSession(rt caseRuntime, tenant string, collector *observationCollector) (*workerSession, error) {
@@ -75,6 +122,7 @@ func (f *runtimeFixture) buildSession(rt caseRuntime, tenant string, collector *
 		collector.opener = rt
 		executor = observationExecutor{collector: collector}
 	}
+	session := &workerSession{engine: engine}
 	workers, err := compiler.NewRecipeWorkerWithOptions(deps, registry, compiler.RecipeJobWorkerOptions{
 		Executor:           executor,
 		RootSourceResolver: compiler.NewRecipeSourceResolver(compiler.RecipeSourceResolverOptions{}),
@@ -93,12 +141,15 @@ func (f *runtimeFixture) buildSession(rt caseRuntime, tenant string, collector *
 		if len(f.c.Mocks.Includes) > 0 {
 			workers.TaskWorkers[includetest.TaskType] = scopedRuntime.WrapTaskWorker(includeMockWorker{fixture: f})
 		}
+		for name, worker := range workers.TaskWorkers {
+			workers.TaskWorkers[name] = sessionTaskWorker{worker, &session.tasks}
+		}
 		err = engine.RegisterWorkers(workers)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &workerSession{engine: engine}, nil
+	return session, nil
 }
 func (f *runtimeFixture) startSession(ctx context.Context, s *workerSession) error {
 	if s.done != nil {
@@ -145,14 +196,17 @@ func (f *runtimeFixture) stopSession(ctx context.Context, s *workerSession) erro
 		f.nativeMu.Unlock()
 	}
 	s.cancel()
-	// Engine.Run joins all lease runners, which stop their keepalives before
-	// returning. Storage is never closed merely because cancellation was sent.
 	select {
 	case <-s.done:
-		s.cancel = nil
 	case <-ctx.Done():
-		return fmt.Errorf("worker drain: %w", ctx.Err())
+		return fmt.Errorf("worker drain waiting for lease runners: %w", ctx.Err())
 	}
+	select {
+	case <-s.tasks.seal():
+	case <-ctx.Done():
+		return fmt.Errorf("worker drain waiting for task callbacks: %w", ctx.Err())
+	}
+	s.cancel = nil
 	if f.scenario != nil {
 		f.mu.Lock()
 		f.scenario.report.Sessions = append(f.scenario.report.Sessions, ScenarioSession{ID: f.scenario.session, Kind: "joined"})

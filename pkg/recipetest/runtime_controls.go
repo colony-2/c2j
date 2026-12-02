@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -519,6 +520,24 @@ func (f *runtimeFixture) finishControls(result *CaseRunResult) {
 		}
 		markFailure(result, "control_failure", strings.Join(f.report.Controls.Errors, "; "))
 	}
+}
+
+// undrainedReport retains dispatch diagnostics without exposing mutable evidence
+// or inspecting effects while a worker still owns the fixture.
+func (f *runtimeFixture) undrainedReport(reason string) *RuntimeReport {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	report := &RuntimeReport{}
+	if controls := f.report.Controls; controls != nil {
+		report.Controls = &ControlReport{
+			Version:         controls.Version,
+			Dispatch:        slices.Clone(controls.Dispatch),
+			DispatchDropped: controls.DispatchDropped,
+			Errors:          append(slices.Clone(controls.Errors), reason),
+			Events:          []ControlEvent{},
+		}
+	}
+	return report
 }
 
 // Native workers renew one-second leases in controlled cases. This makes a

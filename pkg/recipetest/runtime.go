@@ -79,8 +79,19 @@ func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, 
 		}
 	}()
 	f := &runtimeFixture{opts: opts, c: req.Case, root: root, cells: map[string]string{}, selected: map[string]int{}, callIndexes: map[string]int{}, used: map[int]struct{}{}, responses: map[int]bool{}}
-	defer func() { f.mu.Lock(); defer f.mu.Unlock(); result.Runtime = &f.report }()
 	defer func() {
+		if result.Runtime == nil {
+			if caseDrained {
+				result.Runtime = &f.report
+			} else {
+				result.Runtime = f.undrainedReport(result.FailureReason)
+			}
+		}
+	}()
+	defer func() {
+		if !caseDrained {
+			return
+		}
 		for _, cleanup := range f.retainedCleanups {
 			cleanup()
 		}
@@ -310,8 +321,6 @@ func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, 
 		break
 	}
 
-	cleanupCtx, stopCleanup := context.WithTimeout(celltest.Context(context.WithoutCancel(parent)), 5*time.Second)
-	defer stopCleanup()
 	if ctx.Err() != nil {
 		result.Status = "timed_out"
 		result.FailureReason = f.unresolved(ctx.Err())
@@ -325,12 +334,15 @@ func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, 
 			markFailure(&result, "control_failure", e.Error())
 		}
 	}
+	cleanupCtx, stopCleanup := context.WithTimeout(celltest.Context(context.WithoutCancel(parent)), 5*time.Second)
+	defer stopCleanup()
 	if session != nil && session.cancel != nil {
 		if e := f.stopSession(cleanupCtx, session); e != nil {
 			markFailure(&result, "worker_drain", e.Error())
-		} else {
-			caseDrained = true
+			result.Runtime = f.undrainedReport(e.Error())
+			return
 		}
+		caseDrained = true
 	}
 	if f.c.Runtime.Controls != nil && f.scenario != nil {
 		if e := f.waitControlledExits(cleanupCtx); e != nil {
