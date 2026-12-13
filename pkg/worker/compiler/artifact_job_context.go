@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/colony-2/c2j/internal/jsonexact"
@@ -62,7 +63,78 @@ func (a *thinpackForwarder) DoTask(call jobworkflow.TaskCall, build func(context
 	if err != nil || out == nil {
 		return out, err
 	}
+	if call.TaskType == hookResolveTaskType {
+		if err := a.verifyHookOutput(call.Command, out); err != nil {
+			return nil, err
+		}
+	}
 	return a.recordOutput(out)
+}
+
+func (a *thinpackForwarder) verifyHookOutput(command json.RawMessage, out jobdb.TaskData) error {
+	var request workerops.ActivityInvocationRequest
+	if err := json.Unmarshal(command, &request); err != nil {
+		return err
+	}
+	owner, err := hookRequestOwner(request)
+	if err != nil || owner == nil {
+		return err
+	}
+	prepared, err := a.prepareInput(hookResolveTaskType, jobdb.NewTaskDataOrPanic(request))
+	if err != nil {
+		return err
+	}
+	raw, err := prepared.GetData()
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &request); err != nil {
+		return err
+	}
+	raw, err = out.GetData()
+	if err != nil {
+		return err
+	}
+	decoded, err := decodeTaskOutput(raw)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(decoded.Activity.OpOutput)
+	if err != nil {
+		return err
+	}
+	var result hookResolution
+	if err := json.Unmarshal(encoded, &result); err != nil {
+		return err
+	}
+	expected := hookRequestProvenance(request, *owner)
+	if result.Provenance == nil || !reflect.DeepEqual(expected, *result.Provenance) {
+		return fmt.Errorf("cell hook result does not match its recorded source and restore binding")
+	}
+	scope := ""
+	if request.GitTaskContext.Workspace != nil {
+		scope = request.GitTaskContext.Workspace.ScopeID
+	}
+	if scope != decoded.Activity.WorkspaceScopeID {
+		return fmt.Errorf("cell hook result belongs to a different workspace")
+	}
+	artifacts, err := out.GetArtifacts()
+	if err != nil {
+		return err
+	}
+	if expected.Restore != nil {
+		for _, artifact := range artifacts {
+			key, err := artifact.ArtifactKey()
+			if err == nil && reflect.DeepEqual(key, *expected.Restore) {
+				return nil
+			}
+		}
+		return fmt.Errorf("cell hook result did not retain the owner workspace restore artifact")
+	}
+	if findThinPack(artifacts) != nil {
+		return fmt.Errorf("cell hook result introduced an unbound workspace restore artifact")
+	}
+	return nil
 }
 
 func (a *thinpackForwarder) DoValidationTask(policy jobdb.RunPolicy, taskType string, data jobdb.TaskData) (jobdb.TaskData, bool, error) {
@@ -102,6 +174,9 @@ func (a *thinpackForwarder) prepareInput(taskType string, data jobdb.TaskData) (
 		return nil, err
 	}
 	if req.Continuation != nil {
+		return data, nil
+	}
+	if taskType == hookResolveTaskType && req.Input["isolated_owner_snapshot"] == true {
 		return data, nil
 	}
 	if req.GitTaskContext.Workspace != nil {

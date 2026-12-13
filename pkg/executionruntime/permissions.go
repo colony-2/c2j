@@ -53,7 +53,25 @@ func (r *Runtime) restrictedAccess(parent context.Context, tc jobworkflow.TaskCo
 		authority = policies[0]
 	}
 	hookChild := authority.HasHookLineage()
-	constrain := func(job jobdb.SubmitJob) (jobdb.SubmitJob, error) {
+	constrain := func(call context.Context, job jobdb.SubmitJob) (jobdb.SubmitJob, error) {
+		owner := tc.Job()
+		if job.TenantId != owner.JobKey.TenantId {
+			return job, jobdb.ErrLeasePermissionDenied
+		}
+		target, err := original.LookupCell(call, job.Cell)
+		if err != nil {
+			return job, err
+		}
+		if target.CellID != owner.CellID || target.CellRepo != owner.CellRepo {
+			return job, fmt.Errorf("hook child must use the owning cell and repository: %w", jobdb.ErrLeasePermissionDenied)
+		}
+		if job.CellRepo != "" {
+			asserted, err := jobdb.NormalizeCellRepo(job.CellRepo)
+			if err != nil || asserted != owner.CellRepo {
+				return job, fmt.Errorf("hook child repository differs from the owning cell: %w", jobdb.ErrLeasePermissionDenied)
+			}
+		}
+		job.Cell, job.CellRepo = target.Cell, target.CellRepo
 		childGrant := grant
 		if authority.ChildGrant != nil {
 			childGrant = hookpolicy.Intersect(grant, *authority.ChildGrant)
@@ -63,7 +81,7 @@ func (r *Runtime) restrictedAccess(parent context.Context, tc jobworkflow.TaskCo
 	submit := permissions.SubmitFunc(func(call context.Context, job jobdb.SubmitJob) (jobref.Ref, error) {
 		if hookChild {
 			var err error
-			job, err = constrain(job)
+			job, err = constrain(call, job)
 			if err != nil {
 				return jobref.Ref{}, err
 			}
@@ -80,7 +98,7 @@ func (r *Runtime) restrictedAccess(parent context.Context, tc jobworkflow.TaskCo
 		}
 		if hookChild {
 			var err error
-			req.Job, err = constrain(req.Job)
+			req.Job, err = constrain(call, req.Job)
 			if err != nil {
 				return jobref.Ref{}, err
 			}

@@ -300,9 +300,10 @@ func TestHookChildJobsCannotBroadenAuthority(t *testing.T) {
 }
 
 func TestHookChildCallbackPolicyTracksStoredFormat(t *testing.T) {
-	for _, mode := range []string{"legacy-after-activation", "execution-deny", "execution-ceiling", "execution-foreign-repo"} {
+	for _, mode := range []string{"legacy-after-activation", "legacy-foreign-repo", "execution-deny", "execution-ceiling", "execution-foreign-repo"} {
 		t.Run(mode, func(t *testing.T) {
-			legacy := mode == "legacy-after-activation"
+			legacy := strings.HasPrefix(mode, "legacy-")
+			outside := strings.HasSuffix(mode, "-foreign-repo")
 			if legacy {
 				t.Setenv("C2J_WRITE_EXECUTION_HOOK_POLICY", "")
 			} else {
@@ -316,7 +317,7 @@ func TestHookChildCallbackPolicyTracksStoredFormat(t *testing.T) {
 			commitHookFile(t, repo, parentHook, "id: submit\nsequence:\n- id: submit\n  op: hook_submit_callback\n")
 			commitHookFile(t, repo, callback, callbackYAML)
 			childRepo, childCell := repo, "test"
-			if mode == "execution-foreign-repo" {
+			if outside {
 				childRepo, childCell = filepath.Join(t.TempDir(), "foreign"), "foreign"
 				workspaceRepo(t, childRepo, childCell)
 				commitHookFile(t, childRepo, callback, callbackYAML)
@@ -384,6 +385,11 @@ func TestHookChildCallbackPolicyTracksStoredFormat(t *testing.T) {
 			}
 			parent := startHookTest(t, ctx, eng, repo, "id: parent\nsequence:\n- id: hook\n  include: cell://"+parentHook+"\n")
 			_, err = swfutil.JobResult(ctx, eng, parent)
+			if outside {
+				require.ErrorContains(t, err, "hook child must use the owning cell and repository")
+				require.Empty(t, children)
+				return
+			}
 			require.NoError(t, err)
 			child := <-children
 			require.NoError(t, jobworkflow.WaitForJobToComplete(ctx, time.Minute, child, eng))
@@ -403,10 +409,6 @@ func TestHookChildCallbackPolicyTracksStoredFormat(t *testing.T) {
 				require.NotContains(t, string(raw), "child_policy")
 			}
 			result, err := swfutil.JobResult(ctx, eng, child)
-			if mode == "execution-foreign-repo" {
-				require.ErrorContains(t, err, "consuming repository workspace is unavailable")
-				return
-			}
 			require.NoError(t, err)
 			want := "token"
 			if mode == "execution-deny" {

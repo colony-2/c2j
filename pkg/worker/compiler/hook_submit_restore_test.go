@@ -88,8 +88,15 @@ func (w observingHookRestoreWorker) RunTask(ctx context.Context, tc jobworkflow.
 }
 
 func TestManagedSubmittedCandidateHookRestore(t *testing.T) {
-	for _, prepared := range []bool{false, true} {
-		t.Run(fmt.Sprintf("const-prepared=%t", prepared), func(t *testing.T) {
+	for _, test := range []struct {
+		mode     string
+		prepared bool
+	}{
+		{"legacy", false}, {"legacy", true},
+		{"execution", false}, {"execution", true},
+	} {
+		t.Run(fmt.Sprintf("%s/const-prepared=%t", test.mode, test.prepared), func(t *testing.T) {
+			t.Setenv("C2J_WRITE_EXECUTION_HOOK_POLICY", map[string]string{"legacy": "", "execution": "true"}[test.mode])
 			repo := filepath.Join(t.TempDir(), "A")
 			base := workspaceRepo(t, repo, "A")
 			foreign := filepath.Join(t.TempDir(), "B")
@@ -98,7 +105,7 @@ func TestManagedSubmittedCandidateHookRestore(t *testing.T) {
 			commitHookFile(t, foreign, ".c2/hooks/check.yaml", "id: foreign\nsequence: []\noutputs: {marker: foreign-only}\n")
 			preparation := ""
 			prepOutput := ""
-			if prepared {
+			if test.prepared {
 				preparation = " - id: prepare\n   op: command_execution\n   const: true\n   inputs: {shell: sh, run: 'git rev-parse HEAD', timeout: 30s}\n"
 				prepOutput = " prepared: '{{ sequence.prepare.outputs.stdout }}'\n"
 			}
@@ -194,7 +201,7 @@ outputs:
 			candidate, ok := out.Result.Outputs["head"].(string)
 			require.True(t, ok)
 			require.NotEqual(t, base, candidate)
-			if prepared {
+			if test.prepared {
 				require.Equal(t, candidate, strings.TrimSpace(out.Result.Outputs["prepared"].(string)))
 			}
 			mu.Lock()
@@ -205,7 +212,11 @@ outputs:
 			require.Equal(t, "load", captured[1].phase)
 			var original *jobdb.ArtifactKey
 			for _, o := range captured {
+				require.Equal(t, test.mode == "execution", o.request.Input["execution_hook_policy"] == true)
 				require.True(t, o.request.WorkspaceManaged)
+				require.NotNil(t, o.request.GitTaskContext.Workspace)
+				require.Equal(t, "A", o.request.GitTaskContext.Workspace.Cell)
+				require.NotEmpty(t, o.request.GitTaskContext.Workspace.ScopeID)
 				require.Zero(t, o.inputArtifacts, "initial submitted snapshot must exercise key-only restore routing")
 				require.NotNil(t, o.request.RestoreArtifact)
 				key := o.request.RestoreArtifact
@@ -217,6 +228,8 @@ outputs:
 				}
 				require.Equal(t, original, key)
 				require.Equal(t, candidate, o.result.Candidate)
+				require.Equal(t, candidate, o.result.Source.ResolvedCommit)
+				require.NotNil(t, o.result.Provenance)
 				require.Contains(t, o.artifacts, *key, "resolver must retain original snapshot identity")
 				t.Logf("child=%s phase=%s base=%s candidate=%s restore=%+v", out.Child, o.phase, base, candidate, *key)
 			}
@@ -226,6 +239,22 @@ outputs:
 			childKey := jobdb.JobKey{TenantId: "workspace-tests", JobId: out.Child}
 			childResult, err := swfutil.JobResult(ctx, eng, childKey)
 			require.NoError(t, err)
+			cellRegistry := eng.(*guardedTestEngine).CellRegistry()
+			cells, err := cellRegistry.ListCells(ctx, jobdb.ListCellsRequest{TenantID: childKey.TenantId, Name: "A"})
+			require.NoError(t, err)
+			require.Len(t, cells.Cells, 1)
+			owner := cells.Cells[0]
+			for _, observation := range captured {
+				require.Equal(t, owner.ID, observation.result.Provenance.Owner.CellID)
+				require.Equal(t, original, observation.result.Provenance.Restore)
+				require.Equal(t, observation.request.GitTaskContext.Workspace, observation.result.Provenance.Git.Workspace)
+			}
+			renamed := "renamed"
+			updated, err := cellRegistry.UpdateCell(ctx, jobdb.UpdateCellRequest{
+				CellKey: jobdb.CellKey{TenantID: childKey.TenantId, CellID: owner.ID}, IfMatch: `"` + owner.Revision + `"`, Name: &renamed,
+			})
+			require.NoError(t, err)
+			require.Equal(t, renamed, updated.Name)
 			require.NoError(t, os.RemoveAll(repo))
 			require.NoError(t, os.RemoveAll(foreign))
 			replayed, err := eng.ReplayJobRun(ctx, jobworkflow.ReplayRunRequest{JobKey: childKey, JobWorker: NewRecipeJobWorker(RecipeJobWorkerOptions{ReadOnlyReplay: true})})

@@ -309,7 +309,10 @@ func (j recipeJobWorker) Run(ctx jobworkflow.ExecutionContext, jobData jobdb.Job
 		return nil, err
 	}
 
-	wCtx := workflow.Context{JobContext: ctx, BeforeScope: j.beforeScope, Logger: logger, ExecutionHookPolicy: input.HookPolicyVersion == workflowctl.ExecutionHookPolicyVersion}
+	wCtx := workflow.Context{JobContext: ctx, BeforeScope: j.beforeScope, Logger: logger,
+		RecordedHookOwnerCell: owner.Cell,
+		ExecutionHookPolicy:   input.HookPolicyVersion == workflowctl.ExecutionHookPolicyVersion,
+		HistoricalHookBinding: input.HookBindingVersion == 0, HookOwnerBase: input.HookOwnerBase}
 	if err := input.Config.Validate(); err != nil {
 		return nil, err
 	}

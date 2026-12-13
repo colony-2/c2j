@@ -160,25 +160,18 @@ func (d DefaultRecipeExecutor) ExecuteRecipe(ctx workflow.Context, r recipe.Reci
 	if ctx.ExecutionHookPolicy {
 		if inherited := execCtx.InheritedPermissions; inherited != nil && inherited.ChildHookLineage != nil {
 			ctx.HookRepository = inherited.ChildHookLineage.Repository
-		} else if rootHasHooks {
+		} else if ctx.HistoricalHookBinding && rootHasHooks {
 			ctx.HookRepository = execCtx.GitBase.BaseRepo
 		}
-	} else if execCtx.InheritedPermissions != nil && len(execCtx.InheritedPermissions.ChildPolicy) > 0 {
+	} else if !ctx.ExecutionHookPolicy && execCtx.InheritedPermissions != nil && len(execCtx.InheritedPermissions.ChildPolicy) > 0 {
 		if err := json.Unmarshal(execCtx.InheritedPermissions.ChildPolicy, &ctx.HookPolicy); err != nil {
 			return nil, nil, err
 		}
 	}
 	if !ctx.ExecutionHookPolicy && ctx.HookPolicy == nil && rootHasHooks && execOpts.Mode != ExecutionModeValidate {
-		out, e := workflow.ValueCall(ctx.JobContext, "hook-policy", hookPolicyTaskType, jobdb.RunPolicy{}, map[string]string{"repository": execCtx.GitBase.BaseRepo})
-		if e != nil {
-			return nil, nil, e
-		}
-		raw, e := out.GetData()
-		if e != nil {
-			return nil, nil, e
-		}
-		if e = coretask.DecodeInternal(raw, &ctx.HookPolicy); e != nil {
-			return nil, nil, e
+		ctx.HookPolicy, err = captureHookPolicy(ctx, execCtx.GitBase.BaseRepo)
+		if err != nil {
+			return nil, nil, err
 		}
 	}
 	// CEL imports are fetched before the body. Resolve the root's profile in
@@ -270,10 +263,22 @@ func (d DefaultRecipeExecutor) ExecuteRecipe(ctx workflow.Context, r recipe.Reci
 	if err := rCtx.SelectGitProfile(metadata.GitProfile, ""); err != nil {
 		return nil, nil, err
 	}
-	if ctx.SourceHooks == recipe.HooksFromBase && rootHasHooks {
-		ctx.HookBase, err = initialHookBase(ctx, rCtx)
-		if err != nil {
-			return nil, nil, err
+	if ctx.SourceHooks == recipe.HooksFromBase {
+		baseScope := rCtx
+		captureBase := rootHasHooks
+		if !ctx.HistoricalHookBinding && execOpts.Mode != ExecutionModeValidate && (rootHasHooks || recipeHasInclude(r, func(n *recipe.NodeInclude) bool { return n.Include.Bind == "late" })) {
+			owner, err := owningHookRepository(ctx.JobContext.Job())
+			if err != nil {
+				return nil, nil, err
+			}
+			baseScope = ownerHookWorkspace(ctx, owner, rCtx)
+			captureBase = baseScope != nil
+		}
+		if captureBase {
+			ctx.HookBase, err = initialHookBase(ctx, baseScope)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	body := func(inner workflow.Context, scoped *template.ResolutionContext, meta recipe.NodeMetadata) error {

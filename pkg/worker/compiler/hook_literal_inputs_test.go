@@ -76,7 +76,8 @@ func submitLiteralHook(t *testing.T, rt jobdb.ConsumerRuntime, repo, ref, body, 
 	ctx := celltest.Context(context.Background())
 	celltest.Create(t, rt, "hooks", "test", celltest.Repo(repo))
 	data := jobdb.NewTaskDataOrPanic(workflowctl.StartJob{
-		TenantId: "hooks", RecipeName: "literal-hook", Cell: "test", CellRepo: celltest.Repo(repo), GitRef: ref,
+		HookBindingVersion: workflowctl.OwnerHookBindingVersion,
+		TenantId:           "hooks", RecipeName: "literal-hook", Cell: "test", CellRepo: celltest.Repo(repo), GitRef: ref,
 		Inputs: map[string]any{"request": request},
 		JobContext: contextual.JobContext{
 			Workflow: contextual.WorkflowContext{CellName: "test"},

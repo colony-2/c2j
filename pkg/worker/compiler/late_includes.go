@@ -488,17 +488,12 @@ func lateHookPolicy(ctx workflow.Context, parent *template.ResolutionContext, wr
 	}
 	repository := parent.TaskExecutionContext().GitTask.BaseRepo
 	if ctx.ExecutionHookPolicy {
-		ctx.HookRepository = repository
+		if ctx.HistoricalHookBinding {
+			ctx.HookRepository = repository
+		}
 		return ctx, nil
 	}
-	out, err := workflow.ValueCall(ctx.JobContext, "hook-policy", hookPolicyTaskType, jobdb.RunPolicy{}, map[string]string{"repository": repository})
-	if err != nil {
-		return ctx, err
-	}
-	raw, err := out.GetData()
-	if err != nil {
-		return ctx, err
-	}
-	err = coretask.DecodeInternal(raw, &ctx.HookPolicy)
+	var err error
+	ctx.HookPolicy, err = captureHookPolicy(ctx, repository)
 	return ctx, err
 }

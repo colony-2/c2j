@@ -58,17 +58,19 @@ func TestHookFloatingDependenciesWithSecrets(t *testing.T) {
 		return map[string]any{"ok": true}, nil
 	})
 	ws := workspaceTestWorker(t, probe, extops.GetExecutionOp())
-	for _, mode := range []string{"same_repo", "foreign_granted", "foreign_denied", "external_op"} {
-		t.Run(mode, func(t *testing.T) {
-			repo := filepath.Join(t.TempDir(), "repo")
-			foreign := filepath.Join(t.TempDir(), "foreign")
-			workspaceRepo(t, repo, "A")
-			workspaceRepo(t, foreign, "B")
-			leaf := "id: leaf\nsequence:\n - id: secret\n   op: hook_import_secret\n   inputs: {token: '${{ context.secrets.token }}'}\noutputs: {ok: '{{ sequence.secret.outputs.ok }}'}\n"
-			commitHookFile(t, repo, ".c2/hooks/leaf.yaml", leaf)
-			commitHookFile(t, foreign, "leaf.yaml", leaf)
-			commitHookFile(t, foreign, "recipe.yaml", "id: foreign\nsequence:\n - id: leaf\n   include: ./leaf.yaml\noutputs: {ok: '{{ sequence.leaf.outputs.ok }}'}\n")
-			commitHookFile(t, foreign, "op/op.yaml", `name: hook_secret_extension
+	for _, format := range []string{"legacy", "execution"} {
+		for _, mode := range []string{"same_repo", "foreign_granted", "foreign_denied", "foreign_ceiling", "external_op"} {
+			t.Run(format+"/"+mode, func(t *testing.T) {
+				t.Setenv("C2J_WRITE_EXECUTION_HOOK_POLICY", map[string]string{"legacy": "", "execution": "true"}[format])
+				repo := filepath.Join(t.TempDir(), "repo")
+				foreign := filepath.Join(t.TempDir(), "foreign")
+				workspaceRepo(t, repo, "A")
+				workspaceRepo(t, foreign, "B")
+				leaf := "id: leaf\nsequence:\n - id: secret\n   op: hook_import_secret\n   inputs: {token: '${{ context.secrets.token }}'}\noutputs: {ok: '{{ sequence.secret.outputs.ok }}'}\n"
+				commitHookFile(t, repo, ".c2/hooks/leaf.yaml", leaf)
+				commitHookFile(t, foreign, "leaf.yaml", leaf)
+				commitHookFile(t, foreign, "recipe.yaml", "id: foreign\nsequence:\n - id: leaf\n   include: ./leaf.yaml\noutputs: {ok: '{{ sequence.leaf.outputs.ok }}'}\n")
+				commitHookFile(t, foreign, "op/op.yaml", `name: hook_secret_extension
 input_schema:
  type: object
  required: [token]
@@ -83,33 +85,41 @@ run: |
  case "$payload" in *token-private-value*) ;; *) exit 9 ;; esac
  printf '{"output":{"ok":true}}'
 `)
-			node := "   include: ./leaf.yaml\n"
-			if mode == "foreign_granted" || mode == "foreign_denied" {
-				node = fmt.Sprintf("   include: git+file://%s//recipe.yaml@main\n", foreign)
-				if mode == "foreign_granted" {
-					node += "   perms: {jobdb: {secrets: {resolve: [token]}}}\n"
+				node := "   include: ./leaf.yaml\n"
+				if mode == "foreign_ceiling" {
+					commitHookFile(t, foreign, "leaf.yaml", strings.ReplaceAll(leaf, "secrets.token", "secrets.outside"))
 				}
-			}
-			if mode == "external_op" {
-				node = fmt.Sprintf("   op: git+file://%s//op@main\n   inputs: {token: '${{ context.secrets.token }}'}\n", foreign)
-			}
-			hook := ".c2/hooks/check.yaml"
-			commitHookFile(t, repo, hook, "id: hook\nsequence:\n - id: dependency\n"+node+"outputs: {ok: '{{ sequence.dependency.outputs.ok }}'}\n")
-			ctx, eng, rt, provider := hookTestEngine(t, ws)
-			grantHookTestSecret(t, ctx, rt, hook)
-			key := startHookTest(t, ctx, eng, repo, "id: parent\nsequence:\n - id: hook\n   include: cell://"+hook+"\noutputs: {ok: '{{ sequence.hook.outputs.ok }}'}\n")
-			result, err := swfutil.JobResult(ctx, eng, key)
-			if mode == "foreign_denied" {
-				require.Error(t, err)
-				require.Empty(t, provider.Calls())
-				return
-			}
-			require.NoError(t, err)
-			raw, err := result.GetData()
-			require.NoError(t, err)
-			requireJobOutputJSONEq(t, `{"ok":true}`, raw)
-			require.Equal(t, [][]string{{"token"}}, provider.Calls())
-		})
+				if strings.HasPrefix(mode, "foreign_") {
+					node = fmt.Sprintf("   include: git+file://%s//recipe.yaml@main\n", foreign)
+					if mode == "foreign_granted" {
+						node += "   perms: {jobdb: {secrets: {resolve: [token]}}}\n"
+					}
+					if mode == "foreign_ceiling" {
+						node += "   perms: {jobdb: {secrets: {resolve: [token, outside]}}}\n"
+					}
+				}
+				if mode == "external_op" {
+					node = fmt.Sprintf("   op: git+file://%s//op@main\n   inputs: {token: '${{ context.secrets.token }}'}\n", foreign)
+				}
+				hook := ".c2/hooks/check.yaml"
+				commitHookFile(t, repo, hook, "id: hook\nsequence:\n - id: dependency\n"+node+"outputs: {ok: '{{ sequence.dependency.outputs.ok }}'}\n")
+				ctx, eng, rt, provider := hookTestEngine(t, ws)
+				grantHookTestSecret(t, ctx, rt, hook)
+				key := startHookTest(t, ctx, eng, repo, "id: parent\nsequence:\n - id: hook\n   include: cell://"+hook+"\noutputs: {ok: '{{ sequence.hook.outputs.ok }}'}\n")
+				result, err := swfutil.JobResult(ctx, eng, key)
+				if mode == "foreign_denied" || mode == "foreign_ceiling" {
+					require.Error(t, err)
+					require.Nil(t, result)
+					require.Empty(t, provider.Calls())
+					return
+				}
+				require.NoError(t, err)
+				raw, err := result.GetData()
+				require.NoError(t, err)
+				requireJobOutputJSONEq(t, `{"ok":true}`, raw)
+				require.Equal(t, [][]string{{"token"}}, provider.Calls())
+			})
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 # Repository-local recipe hooks
 
-A shared recipe can call a recipe in its consuming repository with `cell://`.
+A shared recipe can call a recipe in the owning cell's recorded main repository
+with `cell://`. The job keeps that repository even if the cell is reassigned.
 The call resolves when execution reaches it. It records the current candidate before
 binding inputs, then records the selected hook source and definition (including
 relative includes), or its absence. By default, the definition comes from the
@@ -93,7 +94,7 @@ The consuming recipe controls this setting throughout its included recipes and
 nested hooks. A loaded hook's own `source_hooks` does not override it. A separate
 child job uses its own recipe's setting.
 
-All modes select hook code from the consuming repository. Relative recipe includes
+All modes select hook code from the recorded owner repository. Relative recipe includes
 and local selector ops/CEL packages use the selected hook source commit. The body
 runs in the active execution workspace, which defaults to the consuming workspace.
 A command such as `./scripts/project-checks.sh` reads its script from that execution
@@ -120,11 +121,23 @@ sequence:
 ```
 
 The hook's definition, relative includes, configured permissions, and source-trust
-candidate still belong to the consuming repository. When invoked from another
-workspace, loading uses the nearest enclosing consuming-repository workspace,
-including its unpushed changes. Nested `cell://` hooks use that source too.
-Selecting a different execution workspace does not load that target's hook or
-apply its hook policy.
+candidate still belong to the owning cell's repository. When invoked from another
+workspace, loading uses the nearest enclosing owner workspace, including its
+unpushed changes. If no owner workspace is in scope, a managed submission must
+carry a recorded owner repository and ref or commit in `hook_owner_base`.
+Loading pins this source without forwarding the caller's workspace snapshot.
+Nested `cell://` hooks follow the same rules. Selecting a different execution
+workspace does not load that repository's hook or apply its policy. A missing
+owner binding is an error, not `if_missing` and not a tenant-only policy lookup.
+
+Completed hook decisions replay from their stored evidence when it proves the
+owner source. Older jobs that still need to run an unversioned hook policy,
+pin, or load task must be submitted again; the worker does not authorize fresh
+hook work using the old binding contract.
+
+For a rolling deployment, drain or hold unfinished older hook work. Roll out
+the updated job schema and workers before updating remote submitters that write
+the new binding marker.
 
 Inside the body, `context.git.*` and `context.workspace.cell` describe the selected
 workspace; `context.workflow.cell` retains the owning job's identity. Include

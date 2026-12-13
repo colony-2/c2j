@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/executionruntime"
 	"github.com/colony-2/c2j/pkg/git/selectorcache"
@@ -35,12 +36,28 @@ func lateHookFormatWorker(t *testing.T, rec recipe.Recipe, f *lateGitFixture, ex
 	t.Helper()
 	job := contextual.JobContext{Workflow: contextual.WorkflowContext{CellName: "test"}, GitBase: contextual.GitBaseContext{BaseRepo: f.dir, BaseRef: f.initial, ResolvedBaseHash: f.initial}}
 	return jobworkflow.ExecutionWorker{JobType: "late-include-test", Execute: func(exec jobworkflow.ExecutionContext, _ jobdb.JobData) (jobdb.JobData, error) {
-		out, arts, err := ExecuteRecipe(workflow.Context{JobContext: exec, ExecutionHookPolicy: executionHookPolicy, ServiceDependencies2: catchWorkflowContext(exec).ServiceDependencies2}, rec, map[string]any{}, job, contextual.GitCommitContext{ParentRef: f.initial, ParentHash: f.initial, PersistHash: f.initial})
+		fixtureJob := job
+		if exec.Job().CellRepo == strings.TrimSuffix(strings.TrimPrefix(f.url, "https://"), ".git") {
+			fixtureJob.GitBase.BaseRepo = f.url
+		}
+		out, arts, err := ExecuteRecipe(workflow.Context{JobContext: exec, ExecutionHookPolicy: executionHookPolicy, ServiceDependencies2: catchWorkflowContext(exec).ServiceDependencies2}, rec, map[string]any{}, fixtureJob, contextual.GitCommitContext{ParentRef: f.initial, ParentHash: f.initial, PersistHash: f.initial})
 		if err != nil {
 			return nil, err
 		}
 		return jobdb.NewTaskData(out, arts...)
 	}}
+}
+
+func submitLateHookFixture(t *testing.T, runtime jobdb.ConsumerRuntime, worker jobworkflow.ExecutionWorker, owner *lateGitFixture) jobdb.JobKey {
+	t.Helper()
+	repository, err := jobdb.NormalizeCellRepo(owner.url)
+	require.NoError(t, err)
+	celltest.Create(t, runtime, "scope-tests", "test", repository)
+	handle, err := runtime.SubmitJob(lateTestContext(), jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{
+		TenantId: "scope-tests", JobType: worker.Name(), Data: jobdb.NewTaskDataOrPanic(nil), Cell: "test", CellRepo: repository,
+	}})
+	require.NoError(t, err)
+	return handle.JobKey
 }
 func lateRealTasks(t *testing.T, guard *executionruntime.Runtime, ws *jobworkflow.WorkSet) []jobworkflow.TaskWorker {
 	var extra []jobworkflow.TaskWorker

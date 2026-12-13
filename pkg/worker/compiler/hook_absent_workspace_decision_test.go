@@ -56,16 +56,15 @@ type hookDecisionWorker struct{ legacy bool }
 func (hookDecisionWorker) Name() string { return hookResolveTaskType }
 func (w hookDecisionWorker) Run(tc jobworkflow.TaskContext, in jobdb.TaskData) (jobdb.TaskData, error) {
 	ctx := permissions.WithAccess(tc.Context(), permissions.NewAccess(tc.Context(), permissions.JobDB{}, nil, nil))
+	var req workerops.ActivityInvocationRequest
+	if err := json.Unmarshal(in.GetDataOrPanic(), &req); err != nil {
+		return nil, err
+	}
 	if w.legacy {
-		var req workerops.ActivityInvocationRequest
-		if err := json.Unmarshal(in.GetDataOrPanic(), &req); err != nil {
-			return nil, err
-		}
 		delete(req.Input, "skip_absent_workspace") // Emulate the old worker ignoring unknown inputs.
 		delete(req.Input, "preserve_floating_workspace")
-		in = jobdb.NewTaskDataOrPanic(req)
 	}
-	return (hookResolveWorker{}).RunTask(ctx, tc, in)
+	return (hookResolveWorker{}).resolveHook(ctx, tc, req, in, nil)
 }
 func decisionRequest(t *testing.T, repo, head, phase string) workerops.ActivityInvocationRequest {
 	t.Helper()
@@ -107,7 +106,7 @@ func TestHookAbsentResolutionDecision(t *testing.T) {
 						req.Input["repository"] = id
 					}
 					ctx := permissions.WithAccess(testBackground(), permissions.NewAccess(testBackground(), permissions.JobDB{}, nil, nil))
-					out, err := (hookResolveWorker{}).RunTask(ctx, jobworkflow.TaskContext{}, jobdb.NewTaskDataOrPanic(req))
+					out, err := (hookResolveWorker{}).resolveHook(ctx, jobworkflow.TaskContext{}, req, jobdb.NewTaskDataOrPanic(req), nil)
 					if mode == "source-error" || (mode == "malformed" && phase == "load") {
 						require.Error(t, err)
 						require.Nil(t, out)
@@ -251,8 +250,12 @@ func testHookResolutionDecisionCommandAndStoredInputs(t *testing.T, phase, flag 
 
 type hookPreparedDecisionContext struct {
 	workspaceReplayContext
-	result func(string) map[string]any
+	owner      jobdb.JobHandle
+	sourceRepo string
+	result     func(string) map[string]any
 }
+
+func (c *hookPreparedDecisionContext) Job() jobdb.JobHandle { return c.owner }
 
 func (c *hookPreparedDecisionContext) DoTask(call jobworkflow.TaskCall, build func(context.Context) (jobdb.TaskData, error)) (jobdb.TaskData, error) {
 	data, err := build(testBackground())
@@ -268,7 +271,14 @@ func (c *hookPreparedDecisionContext) DoTask(call jobworkflow.TaskCall, build fu
 	result := c.result(phase)
 	result["path"] = ".c2/hooks/check.yaml"
 	result["candidate"] = head
-	result["source"] = recipe.RecipeSourceSnapshot{ResolvedCommit: head, ResolvedSelector: "git+file:///source//.c2/hooks/check.yaml@" + head}
+	repository, err := NormalizeGitRepositorySource(c.owner.CellRepo)
+	if err != nil {
+		return nil, err
+	}
+	if c.sourceRepo != "" && phase == "load" {
+		repository = c.sourceRepo
+	}
+	result["source"] = recipe.RecipeSourceSnapshot{SourceKind: string(RecipeSourceKindGit), SubmittedSelector: "cell://.c2/hooks/check.yaml", ResolvedCommit: head, ResolvedSelector: "git+" + repository + "//.c2/hooks/check.yaml@" + head, WasAlreadyPinned: true}
 	env, err := coretask.NewOutputEnvelope(coretask.OutputKindActivityInvocationOutput, workerops.ActivityInvocationOutput{OpOutput: result, GitResult: contextual.GitCommitContext{PersistHash: head, ParentHash: head}})
 	if err != nil {
 		return nil, err
@@ -276,7 +286,7 @@ func (c *hookPreparedDecisionContext) DoTask(call jobworkflow.TaskCall, build fu
 	return jobdb.NewTaskData(env)
 }
 func TestHookAbsentPreparedDecision(t *testing.T) {
-	for _, mode := range []string{"new", "legacy", "false", "invalid-present", "invalid-pin", "phase-reset"} {
+	for _, mode := range []string{"new", "legacy", "false", "invalid-present", "invalid-pin", "phase-reset", "foreign-record"} {
 		t.Run(mode, func(t *testing.T) {
 			job, git := GenerateTestContext()
 			parent, err := template.NewRecipeResolutionContext(&git, map[string]any{"caller-only": "private"}, job)
@@ -314,10 +324,18 @@ func TestHookAbsentPreparedDecision(t *testing.T) {
 				}
 				return result
 			}}
+			ctx.owner = jobdb.JobHandle{JobKey: jobdb.JobKey{TenantId: "test"}, Cell: job.Workflow.CellName, CellRepo: job.GitBase.BaseRepo, CellID: "owner"}
+			if mode == "foreign-record" {
+				ctx.sourceRepo = "https://example.test/foreign.git"
+			}
 			include := &recipe.NodeInclude{NodeMetadata: recipe.NodeMetadata{ID: "hook", Workspace: &recipe.WorkspaceSpec{Cell: "forbidden"}, Inputs: map[string]any{"candidate": "${{ context.git.hash }}"}, Vars: map[string]any{"here": "caller"}}, Include: recipe.IncludeData{Recipe: "cell://.c2/hooks/check.yaml", IfMissing: &recipe.IncludeFallback{Outputs: map[string]any{"status": "skipped"}}}}
 			original, err := json.Marshal(include)
 			require.NoError(t, err)
-			wrapper, err := prepareHook(workflow.Context{JobContext: ctx, HookPolicy: policy}, parent, include)
+			wrapper, err := prepareHook(workflow.Context{JobContext: ctx, HookPolicy: policy, HistoricalHookBinding: mode == "foreign-record"}, parent, include)
+			if mode == "foreign-record" {
+				require.ErrorContains(t, err, "does not prove the owning repository and path")
+				return
+			}
 			if mode == "invalid-pin" || mode == "invalid-present" {
 				require.ErrorContains(t, err, "invalid absent hook workspace decision")
 				return

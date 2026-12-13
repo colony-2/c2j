@@ -464,6 +464,9 @@ func launchParallelBranches(ctx workflow.Context, scope *template.ResolutionCont
 		}
 		start := workflowctl.StartJob{Title: "Parallel branch: " + id, TenantId: ctx.GetJobKey().TenantId, RecipeName: branchName, JobContext: job,
 			Cell: state.Workspace.Cell, CellRepo: state.Base.BaseRepo, GitRef: state.Commit.ParentRef}
+		if !ctx.HistoricalHookBinding {
+			start.HookBindingVersion = workflowctl.OwnerHookBindingVersion
+		}
 		if ctx.RecordStatus != nil {
 			start.StatusHistoryVersion = workflowctl.StatusHistoryVersion
 		}

@@ -79,9 +79,7 @@ func (w hookPolicyWorker) Run(tc jobworkflow.TaskContext, data jobdb.TaskData) (
 	return w.RunTask(tc.Context(), tc, data)
 }
 func (hookPolicyWorker) RunTask(ctx context.Context, tc jobworkflow.TaskContext, data jobdb.TaskData) (jobdb.TaskData, error) {
-	var req struct {
-		Repository string `json:"repository"`
-	}
+	var req hookPolicyRequest
 	raw, err := data.GetData()
 	if err != nil {
 		return nil, err
@@ -90,7 +88,14 @@ func (hookPolicyWorker) RunTask(ctx context.Context, tc jobworkflow.TaskContext,
 		return nil, jobdb.ClassifyExecutionInfrastructure(err, jobdb.ExecutionInfrastructureDurableDecode, "c2j.internal_task_input", nil, nil)
 	}
 	metricsruntime.Execution(ctx)
-	id, err := hookpolicy.Identity(req.Repository)
+	owner, err := requireLiveHookBinding(req.Owner, tc.Job())
+	if err != nil {
+		return nil, err
+	}
+	if req.Repository != owner.Repository {
+		return nil, fmt.Errorf("cell hook policy repository differs from recorded lease ownership")
+	}
+	id, err := hookpolicy.Identity(owner.Repository)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +169,7 @@ func recipeHasInclude(r recipe.Recipe, match func(*recipe.NodeInclude) bool) boo
 }
 
 type hookResolution struct {
+	Provenance *hookProvenance `json:"provenance,omitempty"`
 	// Recorded by fresh pin tasks so replay retains the behavior of older results.
 	PreserveFloatingWorkspace bool                         `json:"preserve_floating_workspace,omitempty"`
 	Path                      string                       `json:"path"`
@@ -203,6 +209,35 @@ func (w hookResolveWorker) RunTask(ctx context.Context, tc jobworkflow.TaskConte
 	if err = json.Unmarshal(raw, &req); err != nil {
 		return nil, jobdb.ClassifyExecutionInfrastructure(err, jobdb.ExecutionInfrastructureDurableDecode, "c2j.internal_task_input", nil, nil)
 	}
+	saved, err := hookRequestOwner(req)
+	if err != nil {
+		return nil, err
+	}
+	job := tc.Job()
+	owner, err := requireLiveHookBinding(saved, job)
+	if err != nil {
+		return nil, err
+	}
+	if !owner.owns(req.GitTaskContext.BaseRepo) {
+		return nil, fmt.Errorf("cell hook source repository differs from recorded lease ownership")
+	}
+	if ws := req.GitTaskContext.Workspace; ws != nil && ws.Cell != job.Cell {
+		return nil, fmt.Errorf("cell hook source workspace belongs to a different cell")
+	}
+	if req.Input["isolated_owner_snapshot"] == true && req.RestoreArtifact != nil {
+		return nil, fmt.Errorf("isolated owner snapshot cannot restore a caller workspace")
+	}
+	phase, _ := req.Input["phase"].(string)
+	pinned, _ := req.Input["source_commit"].(string)
+	if phase == "pin" && pinned != "" || phase == "load" && !isFullGitHash(pinned) || phase != "pin" && phase != "load" {
+		return nil, fmt.Errorf("invalid cell hook pin or load request")
+	}
+	proof := hookRequestProvenance(req, owner)
+	req.GitTaskContext.BaseRepo = owner.Repository
+	return w.resolveHook(ctx, tc, req, data, &proof)
+}
+
+func (w hookResolveWorker) resolveHook(ctx context.Context, tc jobworkflow.TaskContext, req workerops.ActivityInvocationRequest, data jobdb.TaskData, provenance *hookProvenance) (jobdb.TaskData, error) {
 	id, err := hookpolicy.Identity(req.GitTaskContext.BaseRepo)
 	if err != nil || id != req.Input["repository"] {
 		return nil, fmt.Errorf("cell hook requires the consuming repository workspace")
@@ -255,7 +290,7 @@ func (w hookResolveWorker) RunTask(ctx context.Context, tc jobworkflow.TaskConte
 	if err != nil {
 		return nil, err
 	}
-	result := hookResolution{Path: hook, Candidate: head}
+	result := hookResolution{Path: hook, Candidate: head, Provenance: provenance}
 	source, _ := req.Input["source_commit"].(string)
 	phase, _ := req.Input["phase"].(string)
 	if phase == "pin" && req.Input["preserve_floating_workspace"] == true &&
@@ -289,14 +324,37 @@ func (w hookResolveWorker) RunTask(ctx context.Context, tc jobworkflow.TaskConte
 	selector := fmt.Sprintf("git+%s//%s@%s", sourceRepo, hook, source)
 	resolution := RecipeSourceResolution{SourceKind: RecipeSourceKindGit, SubmittedSelector: "cell://" + hook, ResolvedSelector: selector, ResolvedCommit: source, WasAlreadyPinned: true}
 	result.Source = recipeSourceSnapshot(resolution)
+	if provenance != nil {
+		original := req
+		original.GitTaskContext = provenance.Git
+		if err := checkHookSource(result, provenance.Owner, original); err != nil {
+			return nil, err
+		}
+	}
 	loader := &candidateRecipeResolver{RecipeSourceResolver: NewRecipeSourceResolver(RecipeSourceResolverOptions{}), dir: g.WorktreePath, repository: sourceRepo, commit: source}
 	var recipeArtifact jobdb.Artifact
 	if phase == "load" {
 		if req.GitTaskContext.PersistHash == "" || head != req.GitTaskContext.PersistHash {
 			return nil, fmt.Errorf("hook load requires the recorded candidate")
 		}
+		if source != head {
+			if !common.CommitExists(ctx, g.WorktreePath, source) {
+				if _, err := common.ExecuteGitCommand(ctx, g.WorktreePath, "fetch", "origin", source); err != nil {
+					return nil, err
+				}
+			}
+			if _, err := common.ExecuteGitCommand(ctx, g.WorktreePath, "checkout", "--detach", source); err != nil {
+				return nil, err
+			}
+		}
 		var entry hookpolicy.Entry
-		if req.Input["execution_hook_policy"] == true {
+		contents, err := loader.read(hook)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if errors.Is(err, os.ErrNotExist) && req.Input["execution_hook_policy"] == true {
+			result.Decision = &hookDecision{Scope: "missing"}
+		} else if req.Input["execution_hook_policy"] == true {
 			snapshot, err := tc.GetConfiguration(ctx)
 			if err != nil {
 				return nil, err
@@ -309,19 +367,6 @@ func (w hookResolveWorker) RunTask(ctx context.Context, tc jobworkflow.TaskConte
 			entry = selected
 			result.Decision = &hookDecision{Revision: policy.Revision, Scope: scope}
 		}
-		// Only this disposable source checkout changes. The returned Git state and
-		// thin pack still describe the candidate that will execute the hook.
-		if source != head {
-			if !common.CommitExists(ctx, g.WorktreePath, source) {
-				if _, err := common.ExecuteGitCommand(ctx, g.WorktreePath, "fetch", "origin", source); err != nil {
-					return nil, err
-				}
-			}
-			if _, err := common.ExecuteGitCommand(ctx, g.WorktreePath, "checkout", "--detach", source); err != nil {
-				return nil, err
-			}
-		}
-		contents, err := loader.read(hook)
 		if errors.Is(err, os.ErrNotExist) {
 			result.Absent = true
 			result.SkipAbsentWorkspace, _ = req.Input["skip_absent_workspace"].(bool)
@@ -497,36 +542,50 @@ func prepareHook(ctx workflow.Context, parent *template.ResolutionContext, n *re
 		}
 		return recipe.Node{NodeImpl: &recipe.NodeSequence{NodeMetadata: meta, SequenceData: recipe.SequenceData{Outputs: outputs}}}, nil
 	}
-	var repository string
+	owner, err := owningHookRepository(ctx.JobContext.Job())
+	if err != nil {
+		return recipe.Node{}, err
+	}
+	repository, err := hookpolicy.Identity(owner.Repository)
+	if err != nil {
+		return recipe.Node{}, err
+	}
 	if ctx.ExecutionHookPolicy {
-		var err error
-		repository, err = hookpolicy.Identity(ctx.HookRepository)
+		if ctx.HistoricalHookBinding || ctx.HookRepository != "" {
+			if !owner.owns(ctx.HookRepository) {
+				return recipe.Node{}, fmt.Errorf("recorded cell hook policy binding differs from job ownership")
+			}
+		}
+	} else if ctx.HookPolicy == nil || ctx.HookPolicy.Repository != repository {
+		return recipe.Node{}, fmt.Errorf("cell hook policy was not captured for the owning repository")
+	}
+	source := ownerHookWorkspace(ctx, owner, parent)
+	if ctx.HistoricalHookBinding {
+		for source = parent; source != nil; source = source.Parent {
+			if id, err := hookpolicy.Identity(source.TaskExecutionContext().GitTask.BaseRepo); err == nil && id == repository {
+				break
+			}
+		}
+		if source == nil || !owner.owns(source.TaskExecutionContext().GitTask.BaseRepo) {
+			return recipe.Node{}, fmt.Errorf("historical cell hook has no proven owner workspace; submit a fresh recipe job")
+		}
+	}
+	invocation := parent.NextWorkspaceID("hook:" + template.ScopeID(n.NodeMetadata, "", template.ScopeSequence))
+	var isolated gitstate.GlobalGitTaskContext
+	if source == nil {
+		isolated, err = pinOwnerHookWorkspace(ctx, parent, owner, invocation)
 		if err != nil {
 			return recipe.Node{}, err
 		}
-	} else if ctx.HookPolicy == nil {
-		return recipe.Node{}, fmt.Errorf("hook policy was not captured during job preparation")
-	} else {
-		repository = ctx.HookPolicy.Repository
-	}
-	// Workspace boundaries retain their enclosing resolver and its snapshot.
-	// Load from the nearest consuming-repository workspace, even when execution
-	// is currently in a foreign workspace. Never reconstruct it from branch HEAD.
-	source := parent
-	for source != nil {
-		id, e := hookpolicy.Identity(source.TaskExecutionContext().GitTask.BaseRepo)
-		if e == nil && id == repository {
-			break
-		}
-		source = source.Parent
-	}
-	if source == nil {
-		return recipe.Node{}, fmt.Errorf("cell hook consuming repository workspace is unavailable")
 	}
 	// Source loading needs a stable candidate but does not accept repository work.
 	// Unpinned hook-body tasks select independently after the source has been loaded.
-	original := source.GetGitCommitContext()
-	observing := source.TaskExecutionContext().Workspace.FollowsRef() && original.PersistHash == ""
+	var original contextual.GitCommitContext
+	var observing bool
+	if source != nil {
+		original = source.GetGitCommitContext()
+		observing = source.TaskExecutionContext().Workspace.FollowsRef() && original.PersistHash == ""
+	}
 	defer func() {
 		if observing {
 			source.UpdateGitState(original)
@@ -534,10 +593,15 @@ func prepareHook(ctx workflow.Context, parent *template.ResolutionContext, n *re
 	}()
 	// Resolve outside the execution retry scope. The durable task result is reused
 	// by retries of this invocation; a new visit advances the local invocation ID.
-	invocation := parent.NextWorkspaceID("hook:" + template.ScopeID(n.NodeMetadata, "", template.ScopeSequence))
 	p := parent.Permissions
 	var entry hookpolicy.Entry
 	req := workerops.ActivityInvocationRequest{Input: map[string]any{"hook": hook, "perms": n.Perms, "repository": repository}, Permissions: &p, GitProfile: parent.GitProfile}
+	if !ctx.HistoricalHookBinding {
+		req.Input["owner_binding"] = owner
+		if source == nil {
+			req.Input["isolated_owner_snapshot"] = true
+		}
+	}
 	if ctx.ExecutionHookPolicy {
 		req.Input["execution_hook_policy"] = true
 	} else {
@@ -553,7 +617,10 @@ func prepareHook(ctx workflow.Context, parent *template.ResolutionContext, n *re
 	// not perform another floating-ref lookup.
 	for _, phase := range []string{"pin", "load"} {
 		req.Input["phase"] = phase
-		req.GitTaskContext = *gitstate.NewGlobalGitTaskContext(source.TaskExecutionContext())
+		req.GitTaskContext = isolated
+		if source != nil {
+			req.GitTaskContext = *gitstate.NewGlobalGitTaskContext(source.TaskExecutionContext())
+		}
 		out, err := callHookResolution(ctx.JobContext, "hook:"+invocation+":"+phase, req, true)
 		if err != nil {
 			return recipe.Node{}, err
@@ -586,6 +653,9 @@ func prepareHook(ctx workflow.Context, parent *template.ResolutionContext, n *re
 		if !isFullGitHash(result.Source.ResolvedCommit) {
 			return recipe.Node{}, fmt.Errorf("invalid hook source commit")
 		}
+		if err := checkHookSource(result, owner, req); err != nil {
+			return recipe.Node{}, err
+		}
 		if phase == "load" && result.Source.ResolvedCommit != req.Input["source_commit"] {
 			return recipe.Node{}, fmt.Errorf("hook source changed after pinning")
 		}
@@ -604,7 +674,9 @@ func prepareHook(ctx workflow.Context, parent *template.ResolutionContext, n *re
 				return recipe.Node{}, err
 			}
 		}
-		source.UpdateGitState(decoded.Activity.GitResult)
+		if source != nil {
+			source.UpdateGitState(decoded.Activity.GitResult)
+		}
 	}
 	var authority permissions.State
 	if ctx.ExecutionHookPolicy {

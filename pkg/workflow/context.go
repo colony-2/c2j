@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
+	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/hookpolicy"
 	"github.com/colony-2/c2j/pkg/jobconfig"
@@ -21,12 +22,15 @@ type Context struct {
 	ConstBranch        bool
 	SkipNodeWhen       bool
 	// OnObservation is optional synchronous, observation-only instrumentation.
-	OnObservation       ObservationCallback
-	SourceHooks         recipe.HookSource
-	HookBase            string
-	HookPolicy          *hookpolicy.Snapshot
-	ExecutionHookPolicy bool
-	HookRepository      string
+	OnObservation         ObservationCallback
+	SourceHooks           recipe.HookSource
+	HookBase              string
+	HookPolicy            *hookpolicy.Snapshot
+	ExecutionHookPolicy   bool
+	HookRepository        string
+	RecordedHookOwnerCell string
+	HistoricalHookBinding bool
+	HookOwnerBase         *contextual.GitBaseContext
 	// Logger carries request-scoped metadata through nested recipe evaluation.
 	Logger         *slog.Logger
 	RecipeDigest   string

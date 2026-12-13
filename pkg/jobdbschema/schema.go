@@ -521,6 +521,8 @@ var c2jJobSchema = json.RawMessage(`{
         "properties": {
           "job_semantics_version": { "type": "integer", "enum": [1, 2] },
           "hook_policy_version": { "type": "integer", "const": 1 },
+          "hook_binding_version": { "type": "integer", "const": 1 },
+          "hook_owner_base": { "$ref": "#/$defs/gitBaseContext" },
           "status_history_version": { "type": "integer", "const": 1 },
           "available_at": {
             "type": "string",

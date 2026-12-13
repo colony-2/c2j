@@ -2,8 +2,8 @@ package compiler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	coreops "github.com/colony-2/c2j/pkg/ops"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/colony-2/c2j/internal/celltest"
+	coreops "github.com/colony-2/c2j/pkg/ops"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	jobworkflow "github.com/colony-2/jobdb/pkg/workflow"
 	"github.com/stretchr/testify/require"
@@ -92,7 +93,7 @@ func TestLateIncludeCanIntroduceOrdinaryHooks(t *testing.T) {
 			rt := newTimeoutReproRuntime(t, "sqlite")
 			guard := lateGuard(rt)
 			w := lateHookFormatWorker(t, rec, f, mode == "execution")
-			key := probeSubmit(t, rt, w)
+			key := submitLateHookFixture(t, rt, w, f)
 			out := lateRun(t, guard, key, w, lateRealTasks(t, guard, ws)...)
 			require.Equal(t, jobworkflow.JobRunCompleted, out.Status, "%v", out.JobError)
 			require.Equal(t, "hook", lateJobOutput(t, rt, key)["value"])
@@ -111,11 +112,11 @@ func TestLateIncludeCanIntroduceOrdinaryHooks(t *testing.T) {
 
 func TestLateIncludeKeepsHookRepositoryAcrossFormats(t *testing.T) {
 	for _, fixture := range []struct {
-		name, want string
-		rootHook   bool
+		name     string
+		rootHook bool
 	}{
-		{name: "first-hooks-use-caller-workspace", want: "foreign"},
-		{name: "existing-binding-keeps-root", want: "root", rootHook: true},
+		{name: "first-late"},
+		{name: "prebound", rootHook: true},
 	} {
 		for _, mode := range []string{"legacy", "execution"} {
 			t.Run(fixture.name+"/"+mode, func(t *testing.T) {
@@ -150,10 +151,38 @@ outputs: {repository: '${{ sequence.foreign.outputs.repository }}'}
 				celltest.Create(t, runtime, "scope-tests", "foreign", celltest.Repo(foreign.url))
 				guard := lateGuard(runtime)
 				worker := lateHookFormatWorker(t, rec, root, mode == "execution")
-				key := probeSubmit(t, runtime, worker)
+				key := submitLateHookFixture(t, runtime, worker, root)
+				cells, err := runtime.ListCells(lateTestContext(), jobdb.ListCellsRequest{TenantID: key.TenantId, Name: "test"})
+				require.NoError(t, err)
+				require.Len(t, cells.Cells, 1)
+				cell := cells.Cells[0]
+				reassigned := "example.test/reassigned"
+				_, err = runtime.UpdateCell(lateTestContext(), jobdb.UpdateCellRequest{CellKey: jobdb.CellKey{TenantID: key.TenantId, CellID: cell.ID}, IfMatch: `"` + cell.Revision + `"`, Repo: &reassigned})
+				require.NoError(t, err)
 				outcome := lateRun(t, guard, key, worker, lateRealTasks(t, guard, workers)...)
 				require.Equal(t, jobworkflow.JobRunCompleted, outcome.Status, "%v", outcome.JobError)
-				require.Equal(t, fixture.want, lateJobOutput(t, runtime, key)["repository"])
+				require.Equal(t, "root", lateJobOutput(t, runtime, key)["repository"])
+				_, _, history := lateRecordOutputs(t, runtime, key)
+				var phases []string
+				for _, task := range history.Execution {
+					if task.Record.Output == nil || !strings.Contains(string(task.Record.Output.Data), `"provenance"`) {
+						continue
+					}
+					decoded, err := decodeTaskOutput(task.Record.Output.Data)
+					require.NoError(t, err)
+					encoded, err := json.Marshal(decoded.Activity.OpOutput)
+					require.NoError(t, err)
+					var resolved hookResolution
+					require.NoError(t, json.Unmarshal(encoded, &resolved))
+					require.NotNil(t, resolved.Provenance)
+					require.Equal(t, root.url, resolved.Provenance.Owner.Repository)
+					require.Equal(t, root.selector(verifyHook, root.initial), resolved.Source.ResolvedSelector)
+					require.Equal(t, root.initial, resolved.Candidate)
+					require.Equal(t, root.initial, resolved.Source.ResolvedCommit)
+					phases = append(phases, resolved.Provenance.Phase)
+					t.Logf("mode=%s phase=%s repository=%s source=%s candidate=%s", mode, resolved.Provenance.Phase, root.url, resolved.Source.ResolvedCommit, resolved.Candidate)
+				}
+				require.Equal(t, []string{"pin", "load"}, phases)
 				root.available.Store(false)
 				foreign.available.Store(false)
 				require.NoError(t, probeReplay(t, runtime, key, worker))

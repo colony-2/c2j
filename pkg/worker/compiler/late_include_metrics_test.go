@@ -38,7 +38,7 @@ func TestLateIncludeMetricsWithRegisteredWorkers(t *testing.T) {
 			guard := lateGuard(rt)
 			worker := lateRealWorker(t, rec, f)
 			worker.ObserveTaskResults = ObserveTaskMetrics
-			key := probeSubmit(t, rt, worker)
+			key := submitLateHookFixture(t, rt, worker, f)
 			var tasks []jobworkflow.TaskWorker
 			for _, task := range ws.TaskWorkers {
 				tasks = append(tasks, guard.WrapTaskWorker(task))

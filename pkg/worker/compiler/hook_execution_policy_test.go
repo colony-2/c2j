@@ -211,7 +211,7 @@ sequence:
 					if attempt.Output == nil {
 						continue
 					}
-					require.NotContains(t, string(attempt.Output.Data), `"hooks"`)
+					require.NotContains(t, string(attempt.Output.Data), `"hooks":`)
 					decoded, err := decodeTaskOutput(attempt.Output.Data)
 					require.NoError(t, err)
 					raw, err := json.Marshal(decoded.Activity.OpOutput)

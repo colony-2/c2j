@@ -172,6 +172,7 @@ func StartRecipeJobWithOptions(ctx context.Context, startJob workflowctl.StartJo
 // Retain this value through Descriptor before attempting publication.
 func PrepareRecipeJob(ctx context.Context, startJob workflowctl.StartJob, opts StartRecipeJobOptions, recipes ...recipe.Recipe) (jobdb.SubmitJob, error) {
 	startJob.StatusHistoryVersion = workflowctl.StatusHistoryVersion
+	startJob.HookBindingVersion = workflowctl.OwnerHookBindingVersion
 	return prepareRecipeJob(ctx, startJob, opts, recipes...)
 }
 
@@ -182,7 +183,9 @@ func PrepareParallelBranchJob(ctx context.Context, startJob workflowctl.StartJob
 		if err != nil {
 			return jobdb.SubmitJob{}, err
 		}
-		job.Schema = &jobdb.JobSchemaSelector{Hash: jobdbschema.PreStatusHistorySchemaHash}
+		if startJob.HookBindingVersion == 0 {
+			job.Schema = &jobdb.JobSchemaSelector{Hash: jobdbschema.PreStatusHistorySchemaHash}
+		}
 		return job, nil
 	case workflowctl.StatusHistoryVersion:
 		return PrepareRecipeJob(ctx, startJob, StartRecipeJobOptions{}, branch)

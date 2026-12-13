@@ -93,7 +93,7 @@ func TestHookManagedRestoreExactKey(t *testing.T) {
 					arts = []jobdb.Artifact{decoy}
 				}
 			}
-			out, err := w.RunTask(guarded, tc, jobdb.NewTaskDataOrPanic(req, arts...))
+			out, err := w.resolveHook(guarded, tc, req, jobdb.NewTaskDataOrPanic(req, arts...), nil)
 			switch name {
 			case "duplicate":
 				require.ErrorContains(t, err, "multiple restore artifacts")

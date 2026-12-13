@@ -247,7 +247,7 @@ func TestExactJobSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hash != "sha256:c00a7a0616c70ead9f63e02d78df5ea8009c56c33338dee2ea656df55e683624" {
+	if hash != "sha256:4d54ab689c4daa8bdb1b6ec7dad1a4289943bc2fbe50d5f57dffbdffa16be6d7" {
 		t.Fatalf("unexpected schema hash: %s", hash)
 	}
 	for _, extra := range []string{"", `,"available_at":"2027-01-01T12:20:00.123456789Z"`, `,"config":{"color":false}`, `,"config":[]`, `,"available_at":12`, `,"goal_id":"stale"`, `,"unknown":true`, `,"job_id":12`} {
