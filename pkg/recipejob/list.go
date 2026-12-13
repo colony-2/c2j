@@ -78,8 +78,9 @@ type RecipeJob struct {
 	Metadata            json.RawMessage              `json:"metadata,omitempty"`
 	SchemaHash          string                       `json:"schema_hash,omitempty"`
 	// Complete blocking waits are loaded only by explicit job inspection; lists carry a summary.
-	BlockingWait *jobdb.DependencyWaitInfo `json:"blocking_wait,omitempty"`
-	GoalID       string                    `json:"goal_id,omitempty"`
+	BlockingWait  *jobdb.DependencyWaitInfo `json:"blocking_wait,omitempty"`
+	RestartSource *jobdb.JobKey             `json:"restart_source,omitempty"`
+	GoalID        string                    `json:"goal_id,omitempty"`
 	// Deprecated: empty in current views; retained for historical JSON decoding.
 	OtherGoalIDs []string `json:"other_goal_ids,omitempty"`
 	// Completion fields are persisted terminal results, separate from scheduler Status.
@@ -363,6 +364,10 @@ func GetRecipeJob(ctx context.Context, lister Lister, req GetRecipeJobRequest) (
 	}
 	job.Status = info.Status
 	job.Superseded = info.Superseded
+	if info.RestartSource != nil {
+		source := *info.RestartSource
+		job.RestartSource = &source
+	}
 	labels := joblabel.FromMetadata(info.ExtendedMetadata, info.ExtendedMetadataComplete)
 	job.Labels, job.LabelsProjection = labels.Labels, labels.Projection
 	job.LabelsComplete, job.LabelStates = labels.Complete, labels.States

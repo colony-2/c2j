@@ -53,26 +53,26 @@ func (l *delayedHandoffLease) Reschedule(ctx context.Context, req jobdb.Reschedu
 	return nil
 }
 
-type goalHandoffExecutor struct {
+type dependencyHandoffExecutor struct {
 	DefaultRecipeExecutor
-	goal   string
-	inTask bool
+	dependency jobdb.Dependency
+	inTask     bool
 }
 
-func (e goalHandoffExecutor) ExecuteRecipe(ctx workflow.Context, _ recipe.Recipe, _ map[string]interface{}, _ contextual.JobContext, _ contextual.GitCommitContext, _ ...ExecutionOptions) (map[string]interface{}, []jobdb.Artifact, error) {
+func (e dependencyHandoffExecutor) ExecuteRecipe(ctx workflow.Context, _ recipe.Recipe, _ map[string]interface{}, _ contextual.JobContext, _ contextual.GitCommitContext, _ ...ExecutionOptions) (map[string]interface{}, []jobdb.Artifact, error) {
 	if e.inTask {
-		_, err := workflow.ValueCall(ctx.JobContext, "wait", "handoff-wait", jobdb.RunPolicy{}, e.goal)
+		_, err := workflow.ValueCall(ctx.JobContext, "wait", "handoff-wait", jobdb.RunPolicy{}, e.dependency.Target.JobID)
 		return map[string]interface{}{"done": true}, nil, err
 	}
-	_, err := ctx.JobContext.AwaitGoals(e.goal)
+	_, err := ctx.JobContext.AwaitDependencies(e.dependency)
 	return map[string]interface{}{"done": true}, nil, err
 }
 
-type goalHandoffTask struct{ goal string }
+type dependencyHandoffTask struct{ dependency jobdb.Dependency }
 
-func (goalHandoffTask) Name() string { return "handoff-wait" }
-func (w goalHandoffTask) Run(ctx jobworkflow.TaskContext, _ jobdb.TaskData) (jobdb.TaskData, error) {
-	_, err := ctx.AwaitGoals(w.goal)
+func (dependencyHandoffTask) Name() string { return "handoff-wait" }
+func (w dependencyHandoffTask) Run(ctx jobworkflow.TaskContext, _ jobdb.TaskData) (jobdb.TaskData, error) {
+	_, err := ctx.AwaitDependencies(w.dependency)
 	return jobdb.NewTaskDataOrPanic(true), err
 }
 
@@ -109,8 +109,9 @@ func TestRecipeReplayDoesNotWaitForPreviousActivationCleanup(t *testing.T) {
 						return r, nil
 					}),
 				})
+				dependency := jobdb.Dependency{Target: jobdb.DependencyTarget{JobID: child.JobKey.JobId}, Condition: jobdb.JobPrereqSuccess}
 				worker := NewRecipeJobWorker(RecipeJobWorkerOptions{
-					RootSourceResolver: resolver, Executor: goalHandoffExecutor{goal: child.GoalID, inTask: mode == "task wait"},
+					RootSourceResolver: resolver, Executor: dependencyHandoffExecutor{dependency: dependency, inTask: mode == "task wait"},
 				})
 				// Keep the source unembedded so replay must consume root-source at ordinal 3.
 				celltest.Create(t, base, "handoff", "test", "example.test/test")
@@ -122,7 +123,7 @@ func TestRecipeReplayDoesNotWaitForPreviousActivationCleanup(t *testing.T) {
 					t.Helper()
 					h, err := jobworkflow.GetJobForRun(ctx, rt, jobworkflow.GetJobForRunRequest{
 						JobKey: parent.JobKey, JobWorker: worker, WorkerID: id, LeaseDuration: time.Hour,
-						TaskWorkers: []jobworkflow.TaskWorker{NewCellContextTaskWorker(), newRootSourceResolutionTaskWorker(resolver), goalHandoffTask{goal: child.GoalID}},
+						TaskWorkers: []jobworkflow.TaskWorker{NewCellContextTaskWorker(), newRootSourceResolutionTaskWorker(resolver), dependencyHandoffTask{dependency: dependency}},
 					})
 					require.NoError(t, err)
 					return h
@@ -134,7 +135,11 @@ func TestRecipeReplayDoesNotWaitForPreviousActivationCleanup(t *testing.T) {
 				}
 				firstDone, nextDone := make(chan result, 1), make(chan result, 1)
 				go func() { out, err := first.Run(nil); firstDone <- result{out, err} }()
-				<-rt.accepted
+				select {
+				case <-rt.accepted:
+				case early := <-firstDone:
+					t.Fatalf("first activation finished before accepting the wait: status=%s, job error=%v, run error=%v", early.out.Status, early.out.JobError, early.err)
+				}
 				resolvedBeforeResume := resolutions.Load()
 				require.Positive(t, resolvedBeforeResume)
 				next := acquire("next")

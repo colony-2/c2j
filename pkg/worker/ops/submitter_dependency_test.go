@@ -29,7 +29,7 @@ func TestSubmitterDependencyCollection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lister := dependencyJobList{{JobSummary: jobdb.JobSummary{
-				Cell: "child-cell", CellID: "cell-id", CellRepo: "repo", JobKey: jobdb.JobKey{TenantId: "t", JobId: "child"}, GoalID: "goal", Status: jobdb.JobStatusReady,
+				Cell: "child-cell", CellID: "cell-id", CellRepo: "repo", JobKey: jobdb.JobKey{TenantId: "t", JobId: "child"}, Status: jobdb.JobStatusReady,
 				Metadata: json.RawMessage(`{"recipe":"child_recipe"` + tc.property + `}`),
 			}}}
 			jobs, err := collectStartedJobs(context.Background(), lister, jobcontext.Current{TenantID: "t", JobID: "parent", InvocationHash: "launch"})

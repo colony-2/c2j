@@ -23,7 +23,7 @@ func (s *appendCapture) StartOrAppendJob(context.Context, jobdb.StartOrAppendJob
 	if s.calls == 1 {
 		return jobdb.JobHandle{}, s.failure
 	}
-	return jobdb.JobHandle{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, GoalID: "goal"}, nil
+	return jobdb.JobHandle{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}}, nil
 }
 func TestGroupedSchemaRegistrationOnlyDefinitiveMiss(t *testing.T) {
 	for _, failure := range []error{jobdb.ErrJobSchemaNotFound, errors.New("transport timeout mentioning job schema not found"), jobdb.ErrLeasePermissionDenied} {

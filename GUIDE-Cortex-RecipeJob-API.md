@@ -313,6 +313,13 @@ details. It requires a backend implementing both `ListJobs` and `GetJob`. Use it
 for a selected attempt or job page, never for every row during list rendering.
 `ExecutionViewFromInfo` in `pkg/joblist` also interprets loaded details directly.
 
+Exact detail returns the optional `RecipeJob.RestartSource *jobdb.JobKey`
+as `{"restart_source":{"tenantId":"tenant","jobId":"source"}}` when JobDB
+includes the authorized immediate restart source. Lists always omit this member.
+Detail omits it (and the Go field is nil) when the source is absent, withheld,
+or not sent by an older server. c2j makes no additional lookup and does not infer
+the source from parentage, supersession, or history.
+
 `ListRecipeJobsRequest.ExecutionFilter` and
 `ListChildRecipeJobsRequest.ExecutionFilter` are deprecated; non-nil filters
 return `joblist.ErrExecutionDetailsRequired` without backend calls. For scheduling,

@@ -97,8 +97,7 @@ func TestSelectedCLILostResponseRetainsExactRequest(t *testing.T) {
 	require.Equal(t, os.FileMode(0600), stat.Mode().Perm())
 	require.NoError(t, os.Remove(recipeFile))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "value.txt"), []byte("changed"), 0600))
-	_, err = rt.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: jobdb.GoalKey{TenantId: "selected", GoalID: source.GoalID}, Message: "closed"})
-	require.NoError(t, err)
+	require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: source.JobKey, Reason: "closed"}))
 	var stdout bytes.Buffer
 	require.NoError(t, Run(ctx, Options{JobDBURI: uri, WorkingDir: t.TempDir(), ReplayFile: requestFile, JSONOutput: true, Stdout: &stdout}))
 	var ref submitResult

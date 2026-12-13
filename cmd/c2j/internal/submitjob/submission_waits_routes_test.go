@@ -70,9 +70,6 @@ func TestSubmissionWaitCLIStateSurvivesSQLiteReopen(t *testing.T) {
 				celltest.Create(t, store, "waits", "app", "example.test/app")
 				target := f.target(t, "target", "")
 				id := target.JobKey.JobId
-				if kind == WaitGoal {
-					id = target.GoalID
-				}
 				opts := f.opts
 				opts.Waits = []Wait{{kind, id}}
 				opts.WaitUntil = []string{"1h"}

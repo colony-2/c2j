@@ -100,9 +100,6 @@ func TestSubmissionWaitOutcomes(t *testing.T) {
 					f := newWaitFixture(t, backend)
 					target := f.target(t, "target", "")
 					id := target.JobKey.JobId
-					if kind == WaitGoal {
-						id = target.GoalID
-					}
 					opts := f.opts
 					opts.Waits = []Wait{{kind, id}}
 					key := f.submit(t, opts)
@@ -143,7 +140,7 @@ func TestSubmissionWaitOutcomes(t *testing.T) {
 	}
 }
 
-func TestSubmissionWaitAllOfAndGoalReplacement(t *testing.T) {
+func TestSubmissionWaitAllOfAndUnrelatedSuccess(t *testing.T) {
 	for _, backend := range []string{"toy", "sqlite"} {
 		t.Run(backend, func(t *testing.T) {
 			f := newWaitFixture(t, backend)
@@ -158,7 +155,7 @@ func TestSubmissionWaitAllOfAndGoalReplacement(t *testing.T) {
 			f.finish(t, b.JobKey, "succeeded")
 			f.blocked(t, key)
 			f.finish(t, original.JobKey, "cancelled")
-			replacement := f.target(t, "replacement", original.GoalID)
+			replacement := f.target(t, "replacement", "")
 			f.finish(t, replacement.JobKey, "succeeded")
 			lease, err := f.wire.GetJobLease(f.ctx, jobdb.GetJobLeaseRequest{JobKey: key, WorkerID: "consumer", Routes: []jobdb.Route{{JobType: "recipe"}}})
 			require.NoError(t, err)
@@ -177,9 +174,6 @@ func TestSubmissionWaitDependencyReleasePreservesFutureTime(t *testing.T) {
 				f := newWaitFixture(t, backend)
 				target := f.target(t, "target", "")
 				id := "target"
-				if kind == WaitGoal {
-					id = target.GoalID
-				}
 				opts := f.opts
 				opts.Waits = []Wait{{kind, id}}
 				opts.WaitUntil = []string{"1h"}
@@ -316,7 +310,7 @@ func TestSubmissionWaitRunnerTimeoutKeepsPendingJob(t *testing.T) {
 	err := runjob.Run(f.ctx, runjob.Options{JobDBURI: opts.JobDBURI, JobID: key.JobId, WorkingDir: opts.WorkingDir, WaitTimeout: 20 * time.Millisecond, PollInterval: 5 * time.Millisecond, Stdout: &logs, Stderr: &logs})
 	require.ErrorContains(t, err, "timed out waiting")
 	f.blocked(t, key)
-	goal, err := f.db.GetGoal(f.ctx, jobdb.GoalKey{TenantId: "waits", GoalID: target.GoalID})
+	info, err := f.db.GetJob(f.ctx, target.JobKey)
 	require.NoError(t, err)
-	require.Equal(t, jobdb.GoalOpen, goal.State)
+	require.Equal(t, jobdb.JobStatusReady, info.Status)
 }

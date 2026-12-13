@@ -29,7 +29,7 @@ func TestFamilyCompactRead(t *testing.T) {
 	for _, op := range []string{"family-node", "family-children"} {
 		t.Run(op, func(t *testing.T) {
 			archived := time.Now().UTC()
-			row := jobdb.JobSummary{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, ParentJobID: "runtime-parent", Cell: "other-cell", GoalID: "goal", JobType: "generic", Status: "FUTURE_STATUS", CompletionStatus: "future_outcome", CancelRequested: true, ArchivedAt: &archived, Metadata: json.RawMessage(`{"title":"Test title","parent_job_id":"forged"}`)}
+			row := jobdb.JobSummary{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, ParentJobID: "runtime-parent", Cell: "other-cell", JobType: "generic", Status: "FUTURE_STATUS", CompletionStatus: "future_outcome", CancelRequested: true, ArchivedAt: &archived, Metadata: json.RawMessage(`{"title":"Test title","parent_job_id":"forged"}`)}
 			rt := &familyRuntime{page: jobdb.ListJobsResponse{Jobs: []jobdb.JobSummary{row}}}
 			authorized := 0
 			s := &Service{Runtime: rt, Tenant: "tenant", Parent: "ignored", Authorize: func(_ context.Context, id string) error {

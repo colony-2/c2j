@@ -63,11 +63,10 @@ type Job struct {
 	CancelRequested bool     `json:"cancel_requested,omitempty"`
 }
 
-// CompactSummary excludes evaluated waits and additional goal memberships.
+// CompactSummary excludes evaluated waits.
 // Stored fields are preserved, including the full client payload.
 func CompactSummary(job jobdb.JobSummary) jobdb.JobSummary {
 	job.BlockingWait = nil
-	job.OtherGoalIDs = nil
 	return job
 }
 

@@ -62,11 +62,10 @@ func TestRecipeJobSummaryPreservesTypedRoute(t *testing.T) {
 	require.Equal(t, "recipe:kind", summary.ExecutionState.TaskWait.ResumeJobType)
 }
 
-func TestRecipeJobPreservesStructuredGoalWait(t *testing.T) {
+func TestRecipeJobPreservesStructuredJobWaitSummary(t *testing.T) {
 	deadline := time.Now().UTC().Add(time.Minute)
 	wait := &jobdb.DependencyWaitInfo{JobKey: jobdb.JobKey{TenantId: "t", JobId: "parent"}, WaitID: "wait", State: jobdb.DependencyPending, Deadline: &deadline, Dependencies: []jobdb.DependencyResolution{
-		{Target: jobdb.DependencyTarget{GoalID: "goal"}, State: jobdb.DependencySatisfied, SatisfiedByJobID: "replacement"},
-		{Target: jobdb.DependencyTarget{JobID: "exact"}, State: jobdb.DependencyPending},
+		{Target: jobdb.ExactDependencyTarget{JobID: "exact"}, State: jobdb.DependencyPending},
 	}}
 	job, ok, err := RecipeJobFromSummary(jobdb.JobSummary{JobType: starter.RecipeJobType, BlockingWait: wait, BlockingWaitSummary: &jobdb.DependencyWaitSummary{WaitID: "wait", Deadline: &deadline}})
 	require.NoError(t, err)

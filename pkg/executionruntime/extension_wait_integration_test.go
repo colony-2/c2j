@@ -265,8 +265,7 @@ func TestExtensionWaitScheduling(t *testing.T) {
 			for _, condition := range []string{"success", "complete"} {
 				t.Run("W28_retired_goal_"+condition, func(t *testing.T) {
 					f := newExtensionWaitFixture(t, backend, extensionwait.Request{Version: 1}, jobdb.RunPolicy{})
-					first := f.target(t, "first", "")
-					f.task.request.Dependencies = []extensionwait.Dependency{{Goal: first.GoalID, Condition: condition}}
+					f.task.request.Dependencies = []extensionwait.Dependency{{Goal: "retired", Condition: condition}}
 					out, err := f.run(t)
 					require.True(t, err != nil || out.Status != wf.JobRunCompleted)
 					require.Nil(t, f.gate(t), "retired syntax cannot publish a gate")
@@ -818,7 +817,6 @@ func TestExtensionWaitBindingAdmission(t *testing.T) {
 			f := newExtensionWaitFixture(t, backend, extensionwait.Request{Version: 1}, jobdb.RunPolicy{InvocationTimeout: &budget})
 			a, second := f.target(t, "job-a", ""), f.target(t, "job-second", "")
 			f.target(t, "job-b", "")
-			goalB := f.target(t, "goal-job-b", "")
 			f.task.request.Dependencies = []extensionwait.Dependency{{Job: "job-a", Condition: "success"}, {Job: second.JobKey.JobId, Condition: "success"}}
 			out, err := f.run(t)
 			require.NoError(t, err)
@@ -856,10 +854,10 @@ func TestExtensionWaitBindingAdmission(t *testing.T) {
 				}},
 				{name: "job_target", gate: func(g *waitGate) { g.Request.Dependencies[0].Job = "job-b" }},
 				{name: "goal_target", gate: func(g *waitGate) {
-					g.Request.Dependencies[1] = extensionwait.Dependency{Goal: goalB.GoalID, Condition: "success"}
+					g.Request.Dependencies[1] = extensionwait.Dependency{Goal: "retired", Condition: "success"}
 				}},
 				{name: "target_kind", gate: func(g *waitGate) {
-					g.Request.Dependencies[0] = extensionwait.Dependency{Goal: goalB.GoalID, Condition: "success"}
+					g.Request.Dependencies[0] = extensionwait.Dependency{Goal: "retired", Condition: "success"}
 				}},
 				{name: "condition", gate: func(g *waitGate) { g.Request.Dependencies[0].Condition = "complete" }},
 				{name: "missing_dependency", gate: func(g *waitGate) { g.Request.Dependencies = g.Request.Dependencies[:1] }},

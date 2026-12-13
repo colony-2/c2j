@@ -140,7 +140,7 @@ func (tool *fixedBindingWaiter) AwaitDependencies(...jobdb.Dependency) ([]jobdb.
 
 func TestExactJobSupersessionRejectsMismatchedBinding(t *testing.T) {
 	tool := &fixedBindingWaiter{binding: jobdb.DependencyResolution{
-		Target: jobdb.DependencyTarget{JobID: "B"}, State: jobdb.DependencySatisfied, SatisfiedByJobID: "other",
+		Target: jobdb.ExactDependencyTarget{JobID: "B"}, State: jobdb.DependencySatisfied, SatisfiedByJobID: "other",
 	}}
 	control := &replacementTestControl{}
 	deps := ops.NewOpDependenciesBuilder().WithJobTool(tool).WithWorkflowControl(control).Build()
@@ -154,10 +154,10 @@ func TestExactJobSupersessionRejectsMismatchedBinding(t *testing.T) {
 }
 
 func TestExactJobSupersessionResultFailure(t *testing.T) {
-	failure := jobdb.GoalFailure{Code: "job_dependency_failed", JobID: "B", Message: "B did not succeed"}
+	failure := jobdb.DependencyFailure{Code: "job_dependency_failed", JobID: "B", Message: "B did not succeed"}
 	failed := (jobdb.DependencyWaitInfo{State: jobdb.DependencyFailed, Failure: &failure}).Err()
 	tool := &fixedBindingWaiter{binding: jobdb.DependencyResolution{
-		Target: jobdb.DependencyTarget{JobID: "B"}, State: jobdb.DependencyFailed, Failure: &failure,
+		Target: jobdb.ExactDependencyTarget{JobID: "B"}, State: jobdb.DependencyFailed, Failure: &failure,
 	}, err: failed}
 	control := &replacementTestControl{}
 	control.jobResultFunc = func(_ context.Context, key jobdb.JobKey) (jobdb.JobData, error) {
@@ -172,13 +172,17 @@ func TestExactJobSupersessionResultFailure(t *testing.T) {
 	require.True(t, typed.NonRetryable())
 	var app *jobdb.AppError
 	require.ErrorAs(t, err, &app)
-	got := app.Payload.Attrs["_jobdb_dependency_failure"].(jobdb.GoalFailure)
+	decoded, ok := jobdb.DependencyFailureFromAppError(app.Payload)
+	require.True(t, ok)
+	var decodedFailure *jobdb.DependencyFailedError
+	require.ErrorAs(t, decoded, &decodedFailure)
+	got := decodedFailure.Failure
 	require.Equal(t, "B", got.JobID)
 	require.Contains(t, got.Message, "B's task failed")
 	require.Equal(t, "B did not succeed", failure.Message)
 	require.Equal(t, 1, control.jobResultCalls)
 
-	tool.binding.Target = jobdb.DependencyTarget{JobID: "other"}
+	tool.binding.Target = jobdb.ExactDependencyTarget{JobID: "other"}
 	err = wait.run(deps, t.Context(), false)
 	require.ErrorIs(t, err, failed)
 	require.Equal(t, []string{"B"}, control.reads)

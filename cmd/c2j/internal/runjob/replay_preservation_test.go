@@ -92,9 +92,7 @@ func TestReplayWrongWorkerPreservesAndRecovers(t *testing.T) {
 				info, readErr := f.backend.GetJob(ctx, f.key)
 				require.NoError(t, readErr)
 				require.Equal(t, identity.CellID, info.CellID)
-				require.Equal(t, identity.GoalID, info.GoalID)
 				require.Equal(t, identity.WaitFor, info.WaitFor)
-				require.Equal(t, identity.OtherGoalIDs, info.OtherGoalIDs)
 				require.Empty(t, info.CompletionStatus)
 			}
 			// Operators first replace the incompatible worker, then use the existing
@@ -109,7 +107,6 @@ func TestReplayWrongWorkerPreservesAndRecovers(t *testing.T) {
 			info, err := f.backend.GetJob(ctx, f.key)
 			require.NoError(t, err)
 			require.Equal(t, jobdb.JobStatusCompleted, info.Status)
-			require.Equal(t, identity.GoalID, info.GoalID)
 		})
 	}
 }

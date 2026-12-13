@@ -16,8 +16,7 @@ import (
 func historicalBlockingWait() *jobdb.DependencyWaitInfo {
 	deadline := time.Date(2026, 11, 20, 1, 2, 3, 4, time.UTC)
 	return &jobdb.DependencyWaitInfo{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "consumer"}, WaitID: "saved", State: jobdb.DependencyPending, Deadline: &deadline, Dependencies: []jobdb.DependencyResolution{
-		{Target: jobdb.DependencyTarget{GoalID: "G"}, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencySatisfied, SatisfiedByJobID: "B"},
-		{Target: jobdb.DependencyTarget{JobID: "literal-pending"}, Condition: jobdb.JobPrereqComplete, State: jobdb.DependencyPending, BlockedReason: "pending literal target"},
+		{Target: jobdb.ExactDependencyTarget{JobID: "literal-pending"}, Condition: jobdb.JobPrereqComplete, State: jobdb.DependencyPending, BlockedReason: "pending literal target"},
 	}}
 }
 

@@ -104,7 +104,7 @@ func awaitOne(deps ops.OpDependencies, dependency jobdb.Dependency) (jobdb.Depen
 	}
 	bindings, err := waiter.AwaitDependencies(dependency)
 	if err != nil {
-		if len(bindings) == 1 && bindings[0].Target == dependency.Target {
+		if len(bindings) == 1 && matchesExactDependency(dependency, bindings[0]) {
 			return bindings[0], err
 		}
 		return zero, err
@@ -116,11 +116,15 @@ func awaitOne(deps ops.OpDependencies, dependency jobdb.Dependency) (jobdb.Depen
 }
 
 func exactJobBinding(dependency jobdb.Dependency, binding jobdb.DependencyResolution) bool {
-	return binding.Target == dependency.Target && binding.SatisfiedByJobID == dependency.Target.JobID
+	return matchesExactDependency(dependency, binding) && binding.SatisfiedByJobID == dependency.Target.JobID
+}
+
+func matchesExactDependency(dependency jobdb.Dependency, binding jobdb.DependencyResolution) bool {
+	return dependency.Target.GoalID == "" && dependency.Target.JobID != "" && binding.Target.JobID == dependency.Target.JobID
 }
 
 func resultWaitError(deps ops.OpDependencies, ctx context.Context, id string, result bool, binding jobdb.DependencyResolution, err error) error {
-	if err != nil && result && binding.State == jobdb.DependencyFailed && binding.Target == (jobdb.DependencyTarget{JobID: id}) &&
+	if err != nil && result && binding.State == jobdb.DependencyFailed && id != "" && binding.Target.JobID == id &&
 		binding.Failure != nil && binding.Failure.Code == "job_dependency_failed" && binding.Failure.JobID == id && deps.WorkflowControl() != nil {
 		_, resultErr := deps.WorkflowControl().JobResult(ctx, jobdb.JobKey{TenantId: deps.JobTool().GetJobKey().TenantId, JobId: id})
 		if errors.Is(resultErr, jobdb.ErrJobFailed) || errors.Is(resultErr, jobdb.ErrJobCancelled) {

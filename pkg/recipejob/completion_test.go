@@ -138,7 +138,7 @@ func TestCompletionProjectionsUseOnlySummaryFields(t *testing.T) {
 			if tc.scheduler == "" {
 				tc.scheduler = jobdb.JobStatusCompleted
 			}
-			summary := jobdb.JobSummary{GoalID: "test-goal", OtherGoalIDs: []string{}, JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "recipe", ParentJobID: "parent", Status: tc.scheduler, CompletionStatus: tc.status, CompletionDetail: tc.detail, CancelRequested: tc.cancelRequested, Metadata: json.RawMessage(`{"recipe":"not-installed","repo":"https://github.com/acme/app.git"}`)}
+			summary := jobdb.JobSummary{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "recipe", ParentJobID: "parent", Status: tc.scheduler, CompletionStatus: tc.status, CompletionDetail: tc.detail, CancelRequested: tc.cancelRequested, Metadata: json.RawMessage(`{"recipe":"not-installed","repo":"https://github.com/acme/app.git"}`)}
 			rt := &completionListOnly{list: func(_ context.Context, req jobdb.ListJobsRequest) (jobdb.ListJobsResponse, error) {
 				require.Equal(t, []string{"tenant"}, req.TenantIds)
 				return jobdb.ListJobsResponse{Jobs: []jobdb.JobSummary{summary}, NextPageToken: "next"}, nil
@@ -175,7 +175,7 @@ func TestRestoredOpaqueFieldsAcrossListProjections(t *testing.T) {
 				payload = json.RawMessage(tc.payload)
 			}
 			summary := jobdb.JobSummary{
-				JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "recipe", GoalID: "goal", ParentJobID: "parent",
+				JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "recipe", ParentJobID: "parent",
 				Status: jobdb.JobStatusCompleted, CompletionStatus: "future_status", CompletionDetail: "  exact detail\n☃\n",
 				Metadata:      json.RawMessage(`{"recipe":"fixture","repo":"https://github.com/acme/app.git"}`),
 				ClientPayload: payload, ClientPayloadRevision: 7, WaitFor: []string{"second", "first"},

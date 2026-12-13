@@ -18,8 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Both constructors receive a retained-only decorator. Snapshot every job/goal,
-// exhaust candidate and wait cursors, and compare full records after old PUTs.
+// Both constructors receive retained ports. Compare exact jobs and waits after old PUTs.
 func TestC06ConsumerHTTPRouteDoesNotMutate(t *testing.T) {
 	ctx := celltest.Context(context.Background())
 	db, err := sqlite.NewFromConfig(ctx, sqlite.Config{DBPath: filepath.Join(t.TempDir(), "jobs.db"), Projects: jobdbcelltest.UnrestrictedProjects{}})
@@ -37,12 +36,10 @@ func TestC06ConsumerHTTPRouteDoesNotMutate(t *testing.T) {
 		return h
 	}
 	a, b := submit("a"), submit("b")
-	c := submit("consumer", jobdb.Dependency{Target: jobdb.DependencyTarget{GoalID: a.GoalID}, Condition: jobdb.JobPrereqSuccess})
+	c := submit("consumer", jobdb.Dependency{Target: jobdb.DependencyTarget{JobID: a.JobKey.JobId}, Condition: jobdb.JobPrereqSuccess})
 	type state struct {
-		Jobs       []jobdb.JobInfo
-		Goals      []jobdb.GoalInfo
-		Candidates []jobdb.JobSummary
-		Waits      []jobdb.DependencyWaitInfo
+		Jobs  []jobdb.JobInfo
+		Waits []jobdb.DependencyWaitInfo
 	}
 	snapshot := func() state {
 		var s state
@@ -50,19 +47,6 @@ func TestC06ConsumerHTTPRouteDoesNotMutate(t *testing.T) {
 			job, err := rt.GetJob(ctx, h.JobKey)
 			require.NoError(t, err)
 			s.Jobs = append(s.Jobs, job)
-			goal, err := rt.GetGoal(ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: h.GoalID})
-			require.NoError(t, err)
-			s.Goals = append(s.Goals, goal)
-			for cursor := ""; ; {
-				page, err := rt.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, GoalIDs: []string{goal.GoalKey.GoalID}, Stores: []jobdb.JobStore{jobdb.JobStoreActive, jobdb.JobStoreArchived}, IncludeHidden: true, PageSize: 1, PageToken: cursor})
-				require.NoError(t, err)
-				s.Candidates = append(s.Candidates, page.Jobs...)
-				if page.NextPageToken == "" {
-					break
-				}
-				require.NotEqual(t, cursor, page.NextPageToken)
-				cursor = page.NextPageToken
-			}
 			for cursor := ""; ; {
 				page, err := rt.ListDependencyWaits(ctx, jobdb.ListDependencyWaitsRequest{TenantId: "tenant", ConsumerJobID: h.JobKey.JobId, PageSize: 1, PageToken: cursor})
 				require.NoError(t, err)
@@ -81,7 +65,7 @@ func TestC06ConsumerHTTPRouteDoesNotMutate(t *testing.T) {
 	configured, err := remote.NewConsumerServerWithOptions(rt, remote.ServerOptions{LeaseTokenSigningKey: []byte(strings.Repeat("k", 32))})
 	require.NoError(t, err)
 	for _, handler := range []http.Handler{remote.NewConsumerServer(rt), configured} {
-		for _, target := range [][2]string{{a.GoalID, b.JobKey.JobId}, {b.GoalID, a.JobKey.JobId}} {
+		for _, target := range [][2]string{{"old-a", b.JobKey.JobId}, {"old-b", a.JobKey.JobId}} {
 			req := httptest.NewRequest(http.MethodPut, "/v1/tenants/tenant/goals/"+target[0]+"/candidates/"+target[1], nil)
 			recorder := httptest.NewRecorder()
 			celltest.Handler(handler).ServeHTTP(recorder, req)

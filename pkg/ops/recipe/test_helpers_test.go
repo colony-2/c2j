@@ -141,7 +141,7 @@ func (f *fakeJobTool) AwaitDependencies(deps ...jobdb.Dependency) ([]jobdb.Depen
 			id = strings.TrimPrefix(d.Target.GoalID, "goal-")
 		}
 		f.awaitArgs = append(f.awaitArgs, id)
-		out[i] = jobdb.DependencyResolution{Target: d.Target, Condition: d.Condition, State: jobdb.DependencySatisfied, SatisfiedByJobID: id}
+		out[i] = jobdb.DependencyResolution{Target: jobdb.ExactDependencyTarget{JobID: d.Target.JobID}, Condition: d.Condition, State: jobdb.DependencySatisfied, SatisfiedByJobID: id}
 	}
 	return out, f.awaitErr
 }

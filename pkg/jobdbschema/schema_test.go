@@ -94,7 +94,7 @@ func TestRestartSubmitterRegistersOnMissingSchemaHash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SubmitRestartJob: %v", err)
 	}
-	if key.GoalID != "goal-2" || submitter.lastRequestID != "restart-id" {
+	if key.JobKey.JobId != "job-2" || submitter.lastRequestID != "restart-id" {
 		t.Fatal("restart lost complete identity or request ID")
 	}
 	if key.JobKey != (jobdb.JobKey{TenantId: "tenant", JobId: "job-2"}) {
@@ -136,7 +136,7 @@ func (s *missingSchemaSubmitter) SubmitJob(_ context.Context, job jobdb.SubmitJo
 	if s.calls == 1 {
 		return jobdb.JobHandle{}, jobdb.ErrJobSchemaNotFound
 	}
-	return jobdb.JobHandle{JobKey: jobdb.JobKey{TenantId: job.TenantId, JobId: job.JobID}, GoalID: "goal-1"}, nil
+	return jobdb.JobHandle{JobKey: jobdb.JobKey{TenantId: job.TenantId, JobId: job.JobID}}, nil
 }
 
 type missingSchemaRestartSubmitter struct {
@@ -153,7 +153,7 @@ func (s *missingSchemaRestartSubmitter) SubmitRestartJob(_ context.Context, req 
 	if s.calls == 1 {
 		return jobdb.JobHandle{}, jobdb.ErrJobSchemaNotFound
 	}
-	return jobdb.JobHandle{JobKey: jobdb.JobKey{TenantId: job.PriorJobKey.TenantId, JobId: job.JobID}, GoalID: "goal-2"}, nil
+	return jobdb.JobHandle{JobKey: jobdb.JobKey{TenantId: job.PriorJobKey.TenantId, JobId: job.JobID}}, nil
 }
 
 type captureRegistry struct {

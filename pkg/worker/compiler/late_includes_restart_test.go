@@ -68,7 +68,6 @@ func TestLateIncludeRestartPrefixes(t *testing.T) {
 				s, c, restarted := lateRecordOutputs(t, rt, next.JobKey)
 				require.Len(t, s, 1)
 				require.Len(t, c, 1)
-				require.NotEqual(t, run.Job.GoalID, restarted.Job.GoalID)
 				require.Equal(t, originalS[0].Invocation, s[0].Invocation, "same retained enclosing path/workspace/counter; target is not identity")
 				if point == "discarded-selection" {
 					require.Equal(t, second, s[0].Commit)

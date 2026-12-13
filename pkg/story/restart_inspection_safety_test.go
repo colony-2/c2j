@@ -247,14 +247,6 @@ func (r *inspectionRuntime) RetireCell(ctx context.Context, q jobdb.RetireCellRe
 	return r.Runtime.RetireCell(ctx, q)
 }
 
-func (r *inspectionRuntime) FailGoal(ctx context.Context, q jobdb.FailGoalRequest) (jobdb.GoalInfo, error) {
-	if err := r.mutation("FailGoal"); err != nil {
-		var zero jobdb.GoalInfo
-		return zero, err
-	}
-	return r.Runtime.FailGoal(ctx, q)
-}
-
 func (r *inspectionRuntime) RegisterJobSchema(ctx context.Context, q jobdb.RegisterJobSchemaRequest) (jobdb.JobSchemaInfo, error) {
 	if err := r.mutation("RegisterJobSchema"); err != nil {
 		var zero jobdb.JobSchemaInfo

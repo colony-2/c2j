@@ -9,11 +9,15 @@ import (
 )
 
 func TestExactJobHandles(t *testing.T) {
-	h := jobdb.JobHandle{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, Cell: "app", CellID: "cell-id", CellRepo: "github.com/acme/app"}
-	for _, goal := range []string{"", "historical-goal"} {
-		t.Run(goal, func(t *testing.T) {
-			h.GoalID = goal
-			ref, err := FromHandle(h)
+	fixtures := map[string]string{
+		"current":    `{"jobKey":{"tenantId":"tenant","jobId":"job"},"cell":"app","cellId":"cell-id","cellRepo":"github.com/acme/app"}`,
+		"historical": `{"jobKey":{"tenantId":"tenant","jobId":"job"},"cell":"app","cellId":"cell-id","cellRepo":"github.com/acme/app","goalId":"historical-goal"}`,
+	}
+	for name, fixture := range fixtures {
+		t.Run(name, func(t *testing.T) {
+			var handle jobdb.JobHandle
+			require.NoError(t, json.Unmarshal([]byte(fixture), &handle))
+			ref, err := FromHandle(handle)
 			require.NoError(t, err)
 			raw, err := json.Marshal(ref)
 			require.NoError(t, err)

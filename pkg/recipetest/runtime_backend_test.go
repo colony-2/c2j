@@ -33,7 +33,6 @@ func TestRuntimeSQLitePersistence(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "root", info.Cell)
 	require.Equal(t, before.Status, info.Status)
-	require.Equal(t, before.GoalID, info.GoalID)
 }
 
 func TestRuntimeSQLiteNativeResponse(t *testing.T) {

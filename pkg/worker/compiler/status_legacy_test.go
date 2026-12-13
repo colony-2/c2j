@@ -37,8 +37,7 @@ func preStatusHistoryPath(t *testing.T, ctx context.Context) string {
 	_, copyErr := io.Copy(output, input)
 	require.NoError(t, output.Close())
 	require.NoError(t, copyErr)
-	_, err = sqlite.MigrateGoals(ctx, path)
-	require.NoError(t, err, "upgrade the disposable pre-status SQLite fixture")
+	require.NoError(t, celltest.RetireSQLiteFixture(ctx, path), "upgrade the disposable pre-status SQLite fixture")
 	return path
 }
 

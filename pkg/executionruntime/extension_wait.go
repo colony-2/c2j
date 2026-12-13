@@ -317,7 +317,7 @@ func (g *waitGate) matchesBinding(key jobdb.JobKey, binding jobdb.DependencyWait
 	// the requested targets, not the jobs that happened to satisfy a goal.
 	for i, dependency := range g.Request.Dependencies {
 		bound := binding.Dependencies[i]
-		if bound.Target.JobID != dependency.Job || bound.Target.GoalID != dependency.Goal || string(bound.Condition) != dependency.Condition {
+		if dependency.Goal != "" || dependency.Job == "" || bound.Target.JobID != dependency.Job || string(bound.Condition) != dependency.Condition {
 			return false
 		}
 	}

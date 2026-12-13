@@ -114,7 +114,6 @@ func TestExactJobIncludedSnapshotPolicies(t *testing.T) {
 								// The legacy restart contract must explicitly be independent.
 								restarted, err := rt.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{RequestID: "same-snapshot", Job: jobdb.SubmitRestartJob{PriorJobKey: handle.JobKey, ShareGoal: false, ExecutionRestart: &jobdb.ExecutionRestart{ScopeID: boundary}, Cell: "test"}})
 								require.NoError(t, err)
-								require.NotEqual(t, handle.GoalID, restarted.GoalID)
 								again := lateRun(t, guard, restarted.JobKey, w, lateRealTasks(t, guard, ws)...)
 								require.Equal(t, jobworkflow.JobRunCompleted, again.Status, "%v", again.JobError)
 								output = nil

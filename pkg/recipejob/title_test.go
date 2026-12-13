@@ -103,7 +103,7 @@ func TestTitleProjectionsUseOnlySummaryMetadata(t *testing.T) {
 		t.Run(title, func(t *testing.T) {
 			meta, err := json.Marshal(starter.JobMetadata{Title: title, Prompt: "unchanged prompt", RecipeName: "not-installed"})
 			require.NoError(t, err)
-			summary := jobdb.JobSummary{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "recipe", GoalID: "goal", ParentJobID: "parent", Metadata: meta}
+			summary := jobdb.JobSummary{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "recipe", ParentJobID: "parent", Metadata: meta}
 			guard := &completionListOnly{list: func(_ context.Context, req jobdb.ListJobsRequest) (jobdb.ListJobsResponse, error) {
 				require.Equal(t, []string{"tenant"}, req.TenantIds)
 				return jobdb.ListJobsResponse{Jobs: []jobdb.JobSummary{summary}, NextPageToken: "next"}, nil

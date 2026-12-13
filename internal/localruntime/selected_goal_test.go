@@ -19,7 +19,7 @@ func TestExactJobLocalAdministratorCannotSubmitGoal(t *testing.T) {
 	source, err := rt.SubmitJob(ctx, req)
 	require.NoError(t, err)
 	req.Job.JobID = "selected"
-	req.Job.GoalID = source.GoalID
+	req.Job.GoalID = "retired"
 	_, err = rt.SubmitJob(ctx, req)
 	require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
 	require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: source.JobKey}))

@@ -113,7 +113,7 @@ func (wait *replacementWait) run(deps ops.OpDependencies, ctx context.Context, i
 		id := dep.Target.JobID
 		binding, waitErr := awaitOne(deps, dep)
 		terminalErr := isSoftChildTerminalError(waitErr)
-		if waitErr != nil && !(binding.State == jobdb.DependencyFailed && binding.Target == dep.Target) && !((wait.Soft || wait.Group != nil) && terminalErr) {
+		if waitErr != nil && !(binding.State == jobdb.DependencyFailed && matchesExactDependency(dep, binding)) && !((wait.Soft || wait.Group != nil) && terminalErr) {
 			return waitErr
 		}
 		if errors.Is(waitErr, context.Canceled) || errors.Is(waitErr, context.DeadlineExceeded) {

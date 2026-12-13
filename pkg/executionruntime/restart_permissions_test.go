@@ -77,8 +77,6 @@ func TestLeaseBoundRestartHelperSubmission(t *testing.T) {
 			}
 			before, err := jobdb.GetJobRun(ctx, rt, jobdb.GetJobRunRequest{JobKey: source.JobKey})
 			require.NoError(t, err)
-			sourceGoal, err := base.GetGoal(ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: source.GoalID})
-			require.NoError(t, err)
 			request := jobdb.SubmitRestartJobRequest{RequestID: "restart-through-helper", Job: jobdb.SubmitRestartJob{Cell: "cell", PriorJobKey: source.JobKey, LastStepToKeep: 0}}
 			engine, e := wf.NewEngineBuilder().WithRuntime(base).BuildEngine()
 			require.NoError(t, e)
@@ -124,7 +122,7 @@ func TestLeaseBoundRestartHelperSubmission(t *testing.T) {
 				require.NotEqual(t, source.JobKey.JobId, result.Ref.JobID)
 				destination, err := base.GetJob(ctx, result.Ref.Key())
 				require.NoError(t, err)
-				require.NotEqual(t, source.GoalID, destination.GoalID, "restart must not reuse the source legacy goal")
+				require.Equal(t, source.CellID, destination.CellID)
 				retry, e := client.Restart(ctx, helperRequest)
 				require.NoError(t, e)
 				require.Equal(t, result.Ref, retry.Ref)
@@ -147,9 +145,6 @@ func TestLeaseBoundRestartHelperSubmission(t *testing.T) {
 				after, e := jobdb.GetJobRun(ctx, rt, jobdb.GetJobRunRequest{JobKey: source.JobKey})
 				require.NoError(t, e)
 				require.Equal(t, before, after)
-				goalAfter, e := base.GetGoal(ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: source.GoalID})
-				require.NoError(t, e)
-				require.Equal(t, sourceGoal, goalAfter)
 				page, e := base.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, JobKeys: []jobdb.JobKey{source.JobKey}})
 				require.NoError(t, e)
 				if fixture.hidden {
@@ -160,7 +155,7 @@ func TestLeaseBoundRestartHelperSubmission(t *testing.T) {
 				retained, e := base.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, JobKeys: []jobdb.JobKey{source.JobKey}, IncludeHidden: true})
 				require.NoError(t, e)
 				require.Len(t, retained.Jobs, 1)
-				require.Equal(t, source.GoalID, retained.Jobs[0].GoalID)
+				require.Equal(t, source.JobKey, retained.Jobs[0].JobKey)
 				stop := access.LimitDeadline(time.Now().Add(-time.Second))
 				defer stop()
 				_, e = saved.Restart(ctx, jobrestart.Request{Operation: "points", JobID: source.JobKey.JobId})

@@ -23,13 +23,13 @@ func TestCompactRecipePageDoesNotEnrichRows(t *testing.T) {
 		t.Run(fmt.Sprint(pageSize), func(t *testing.T) {
 			deadline := time.Now().UTC().Add(time.Hour)
 			row := jobdb.JobSummary{
-				JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "recipe", GoalID: "goal",
+				JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "recipe",
 				Status: jobdb.JobStatusPendingJobs, CompletionStatus: "future_status", SchemaHash: "schema",
 				Metadata:    json.RawMessage(`{"recipe":"fixture","title":"Title","custom":{"n":9007199254740993}}`),
 				ParentJobID: "parent", ClientPayloadRevision: 42,
 				BlockingWaitSummary: &jobdb.DependencyWaitSummary{WaitID: "wait", Deadline: &deadline},
-				// Supplied stored fields must survive; evaluated waits and memberships do not.
-				OtherGoalIDs: []string{"other"}, CompletionDetail: "large detail", WaitFor: []string{"dependency"},
+				// Supplied stored fields must survive; evaluated waits do not.
+				CompletionDetail: "large detail", WaitFor: []string{"dependency"},
 				ClientPayload: json.RawMessage(`{"large":"payload"}`), BlockingWait: &jobdb.DependencyWaitInfo{WaitID: "wait"},
 				ExecutionState: jobdb.ExecutionState{TaskWait: &jobdb.TaskWait{OutputOrdinal: 9}},
 			}
@@ -58,6 +58,7 @@ func TestCompactRecipePageDoesNotEnrichRows(t *testing.T) {
 				require.EqualValues(t, 42, got.ClientPayloadRevision)
 				require.Nil(t, got.BlockingWait)
 				require.Empty(t, got.OtherGoalIDs)
+				require.Nil(t, got.RestartSource)
 				require.Equal(t, row.CompletionDetail, got.CompletionDetail)
 				require.Equal(t, row.WaitFor, got.WaitFor)
 				require.Equal(t, row.ClientPayload, got.ClientPayload)
@@ -105,7 +106,7 @@ func TestSelectedRecipeJobLoadsDetailsExplicitly(t *testing.T) {
 	require.NoError(t, err)
 	r := &selectedJobReader{
 		row: jobdb.JobSummary{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "recipe", Metadata: json.RawMessage(`{"recipe":"fixture"}`)},
-		info: jobdb.JobInfo{Status: jobdb.JobStatusPendingJobs, GoalID: "goal", OtherGoalIDs: []string{"other"},
+		info: jobdb.JobInfo{Status: jobdb.JobStatusPendingJobs,
 			ClientPayload: payload, ClientPayloadRevision: 7, CompletionStatus: "future_status", CompletionDetail: "  exact detail\n☃\n",
 			WaitFor: []string{"dependency"}, BlockingWait: historicalBlockingWait(),
 			NextRoute:      &jobdb.Route{JobType: "recipe", TaskType: "input:collect"},
@@ -118,7 +119,6 @@ func TestSelectedRecipeJobLoadsDetailsExplicitly(t *testing.T) {
 	require.Equal(t, 1, r.gets)
 	require.Equal(t, r.info.Status, got.Status)
 	require.Empty(t, got.OtherGoalIDs)
-	require.Equal(t, []string{"other"}, r.info.OtherGoalIDs)
 	require.Empty(t, got.GoalID)
 	require.Equal(t, r.info.BlockingWait, got.BlockingWait)
 	require.Equal(t, r.info.WaitFor, got.WaitFor)

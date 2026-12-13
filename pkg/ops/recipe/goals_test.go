@@ -28,7 +28,7 @@ func TestExactJobHistoricalProducer(t *testing.T) {
 	key := jobdb.ArtifactKey{JobId: "B", TaskOrdinal: 9, Name: "result.txt", SizeBytes: 6}
 	artifact := jobdb.NewArtifactFromBytes(key.Name, []byte("from B"))
 	jobdb.AssignArtifactKey(artifact, key)
-	witness := jobdb.DependencyResolution{Target: jobdb.DependencyTarget{GoalID: "G"}, State: jobdb.DependencySatisfied, SatisfiedByJobID: "B"}
+	witness := jobdb.DependencyResolution{Target: jobdb.ExactDependencyTarget{JobID: "B"}, State: jobdb.DependencySatisfied, SatisfiedByJobID: "B"}
 	saved := witness
 	ctl := &goalStatusControl{}
 	ctl.jobResultFunc = func(_ context.Context, k jobdb.JobKey) (jobdb.JobData, error) {

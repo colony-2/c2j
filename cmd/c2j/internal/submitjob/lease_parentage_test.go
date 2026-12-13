@@ -82,7 +82,7 @@ func TestLeaseParentageMissingBroker(t *testing.T) {
 					case "live":
 						opts.FromWorkspaceNow = true
 					case "selected":
-						opts.GoalID = parent.GoalID
+						opts.GoalID = "retired"
 						opts.RequestFile = retained
 					case "replay":
 						opts = Options{WorkingDir: opts.WorkingDir, JobDBURI: opts.JobDBURI, ReplayFile: retained, Stdout: io.Discard, Stderr: io.Discard}
@@ -196,7 +196,7 @@ func TestLeaseParentageBrokerBoundaries(t *testing.T) {
 					require.NoError(t, lease.Reschedule(f.ctx, jobdb.RescheduleExecutionRequest{NextRoute: jobdb.Route{JobType: "work"}}))
 					require.Error(t, lease.KeepAlive(f.ctx))
 				case "selected":
-					opts.GoalID = parent.GoalID
+					opts.GoalID = "retired"
 					opts.RequestFile = filepath.Join(opts.WorkingDir, "request.json")
 				}
 				err = Run(ctx, opts)

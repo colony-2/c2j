@@ -86,7 +86,7 @@ outputs:
 						require.Equal(t, ref.JobID, gitLifecycleOutput(t, restarted)["goal"])
 						info, err := rt.GetJob(ctx, ref.Key())
 						require.NoError(t, err)
-						require.NotEqual(t, handle.GoalID, info.GoalID)
+						require.Equal(t, handle.CellID, info.CellID)
 						page, err := rt.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, JobKeys: []jobdb.JobKey{ref.Key()}})
 						require.NoError(t, err)
 						require.Len(t, page.Jobs, 1)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/colony-2/c2j/internal/celltest"
+	"github.com/colony-2/c2j/internal/exactjobpairing"
 	"github.com/colony-2/c2j/internal/repository"
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/jobdbschema"
@@ -30,7 +32,7 @@ func supersessionContext() context.Context {
 	return jobdb.WithJobReadAuthorizer(jobdb.WithJobCancellationAuthorizer(celltest.Context(context.Background()), allow), allow)
 }
 
-func expectWaitTargets(t *testing.T, ctx context.Context, db *sqlite.Runtime, key jobdb.JobKey, condition jobdb.JobPrereqCondition, ids ...string) *jobdb.DependencyWaitInfo {
+func expectWaitTargets(t *testing.T, ctx context.Context, db jobdb.ConsumerRuntime, key jobdb.JobKey, condition jobdb.JobPrereqCondition, ids ...string) *jobdb.DependencyWaitInfo {
 	t.Helper()
 	info, err := db.GetJob(ctx, key)
 	require.NoError(t, err)
@@ -38,13 +40,13 @@ func expectWaitTargets(t *testing.T, ctx context.Context, db *sqlite.Runtime, ke
 	require.NotNil(t, info.BlockingWait)
 	require.Len(t, info.BlockingWait.Dependencies, len(ids))
 	for index, id := range ids {
-		require.Equal(t, jobdb.DependencyTarget{JobID: id}, info.BlockingWait.Dependencies[index].Target)
+		require.Equal(t, jobdb.ExactDependencyTarget{JobID: id}, info.BlockingWait.Dependencies[index].Target)
 		require.Equal(t, condition, info.BlockingWait.Dependencies[index].Condition)
 	}
 	return info.BlockingWait
 }
 
-func submitReplacement(t *testing.T, ctx context.Context, db *sqlite.Runtime, tenant, id, old string) jobdb.JobKey {
+func submitReplacement(t *testing.T, ctx context.Context, db jobdb.ConsumerRuntime, tenant, id, old string) jobdb.JobKey {
 	t.Helper()
 	handle, err := db.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: tenant, Cell: "test", JobID: id, JobType: "replacement-test-result", Supersede: old, Data: jobdb.NewTaskDataOrPanic(nil)}})
 	require.NoError(t, err)
@@ -55,7 +57,7 @@ func submitReplacement(t *testing.T, ctx context.Context, db *sqlite.Runtime, te
 	return handle.JobKey
 }
 
-func completeWaitTarget(t *testing.T, ctx context.Context, db *sqlite.Runtime, key jobdb.JobKey, jobType string, output jobdb.TaskData, failure error) {
+func completeWaitTarget(t *testing.T, ctx context.Context, db jobdb.ConsumerRuntime, key jobdb.JobKey, jobType string, output jobdb.TaskData, failure error) {
 	t.Helper()
 	worker := jobworkflow.ExecutionWorker{JobType: jobType, Execute: func(jobworkflow.ExecutionContext, jobdb.JobData) (jobdb.JobData, error) {
 		return output, failure
@@ -122,6 +124,7 @@ func restoreReplacementDatabase(t *testing.T, fixtureName string) (suspendedRepl
 	_, err = io.Copy(destination, zipped)
 	require.NoError(t, err)
 	require.NoError(t, destination.Close())
+	require.NoError(t, celltest.RetireSQLiteFixture(t.Context(), path))
 	return fixture, path
 }
 
@@ -244,13 +247,26 @@ func TestPreSupersessionWaitResumesOnSameRegistration(t *testing.T) {
 }
 
 func TestSupersessionRunAndGetDownstreamResult(t *testing.T) {
+	backends := []string{"sqlite"}
+	if os.Getenv(exactjobpairing.PostgresURL) != "" {
+		backends = append(backends, "postgres")
+	}
+	for _, backend := range backends {
+		t.Run(backend, func(t *testing.T) {
+			t.Run("authorized", func(t *testing.T) { checkSupersessionRunAndGetDownstreamResult(t, backend, false) })
+			t.Run("withheld", func(t *testing.T) { checkSupersessionRunAndGetDownstreamResult(t, backend, true) })
+		})
+	}
+}
+
+func checkSupersessionRunAndGetDownstreamResult(t *testing.T, backend string, withheld bool) {
 	ctx := supersessionContext()
 	workspaceTestWorker(t)
-	db := openReplacementDB(t, filepath.Join(t.TempDir(), "jobs.db"))
-	defer db.Close(ctx)
-	require.NoError(t, jobdbschema.Register(ctx, db, "git-tests"))
+	endpoint := exactjobpairing.Open(t, backend)
+	db := endpoint.Client(t, nil)
+	require.NoError(t, jobdbschema.Register(ctx, db, endpoint.Tenant))
 	repo := replacementSource(t, t.TempDir())
-	key := submitGitLifecycle(t, db, repo, `id: downstream
+	key := submitGitLifecycleTenant(t, db, endpoint.Tenant, repo, `id: downstream
 version: "1"
 sequence:
 - id: build
@@ -274,7 +290,46 @@ outputs:
 	require.NoError(t, err)
 	require.NotNil(t, info.BlockingWait.Deadline)
 	original := info.BlockingWait.Dependencies[0].Target.JobID
+	direct := jobdb.JobKey{TenantId: key.TenantId, JobId: original}
+	originalDetail, err := db.GetJob(ctx, direct)
+	require.NoError(t, err)
+	require.Empty(t, originalDetail.Superseded)
+	var completionWait, resultWait jobdb.JobKey
+	if !withheld {
+		exactWait := func(id string, condition jobdb.JobPrereqCondition) jobdb.JobKey {
+			handle, err := db.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{
+				TenantId: endpoint.Tenant, JobID: id, JobType: "exact-wait", Cell: "test", Data: jobdb.NewTaskDataOrPanic(nil),
+				Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: original}, Condition: condition}},
+			}})
+			require.NoError(t, err)
+			info, err := db.GetJob(ctx, handle.JobKey)
+			require.NoError(t, err)
+			require.NotNil(t, info.BlockingWait)
+			require.Len(t, info.BlockingWait.Dependencies, 1)
+			require.Equal(t, original, info.BlockingWait.Dependencies[0].Target.JobID)
+			return handle.JobKey
+		}
+		completionWait = exactWait("exact-completion", jobdb.JobPrereqComplete)
+		resultWait = exactWait("exact-result", jobdb.JobPrereqSuccess)
+	}
 	replacement := submitReplacement(t, ctx, db, key.TenantId, "build-replacement", original)
+	if withheld {
+		reader := endpoint.Client(t, exactjobpairing.TransportFunc(func(request *http.Request) (*http.Response, error) {
+			request.Header.Set(exactjobpairing.DenyJobHeader, replacement.JobId)
+			require.NotContains(t, request.URL.Path, "/jobs/"+replacement.JobId)
+			return http.DefaultTransport.RoundTrip(request)
+		}))
+		detail, err := reader.GetJob(ctx, direct)
+		require.NoError(t, err)
+		require.Equal(t, jobdb.JobStatusCancelled, detail.Status)
+		require.Empty(t, detail.Superseded)
+		result, err := runReplacementWorker(t, ctx, reader, db, key)
+		require.NoError(t, err)
+		require.Equal(t, jobworkflow.JobRunFailed, result.Status)
+		require.Error(t, result.JobError)
+		require.NotContains(t, result.JobError.Error(), replacement.JobId)
+		return
+	}
 	result, err = runReplacementWorker(t, ctx, db, db, key)
 	require.NoError(t, err)
 	require.Equal(t, jobworkflow.JobRunSuspended, result.Status, "%v", result.JobError)
@@ -291,9 +346,18 @@ outputs:
 	require.Equal(t, replacement.JobId, final["result_job"])
 	require.Contains(t, final["artifacts"], "release.txt")
 	require.Equal(t, "replacement-hash", final["git"].(map[string]any)["hash"])
+	exactCompletion, err := db.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: completionWait, WaitID: "submission"})
+	require.NoError(t, err)
+	require.Equal(t, jobdb.DependencySatisfied, exactCompletion.State)
+	require.Equal(t, original, exactCompletion.Dependencies[0].SatisfiedByJobID)
+	exactResult, err := db.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: resultWait, WaitID: "submission"})
+	require.NoError(t, err)
+	require.Equal(t, jobdb.DependencyFailed, exactResult.State)
+	require.Equal(t, original, exactResult.Failure.JobID)
 	originalInfo, err := db.GetJob(ctx, jobdb.JobKey{TenantId: key.TenantId, JobId: original})
 	require.NoError(t, err)
 	require.Equal(t, jobdb.JobStatusCancelled, originalInfo.Status)
+	require.Equal(t, replacement.JobId, originalInfo.Superseded)
 	children, err := db.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{key.TenantId}, ParentJobIDs: []string{key.JobId}})
 	require.NoError(t, err)
 	require.Len(t, children.Jobs, 1)

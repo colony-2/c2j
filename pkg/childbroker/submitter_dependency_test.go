@@ -138,11 +138,11 @@ func TestSubmitterDependencyCLI(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, jobdb.DependencyPending, wait.State)
 			require.Len(t, wait.Dependencies, 1)
-			gotWaits := make(map[jobdb.DependencyTarget]jobdb.JobPrereqCondition)
+			gotWaits := make(map[jobdb.ExactDependencyTarget]jobdb.JobPrereqCondition)
 			for _, dependency := range wait.Dependencies {
 				gotWaits[dependency.Target] = dependency.Condition
 			}
-			require.Equal(t, map[jobdb.DependencyTarget]jobdb.JobPrereqCondition{
+			require.Equal(t, map[jobdb.ExactDependencyTarget]jobdb.JobPrereqCondition{
 				{JobID: f.source.JobID}: jobdb.JobPrereqComplete,
 			}, gotWaits)
 		})

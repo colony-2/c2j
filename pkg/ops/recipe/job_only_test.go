@@ -40,7 +40,7 @@ func TestExactJobWaitPolicies(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"job_id":"A","goal_id":"legacy-G"}`), &saved))
 	binding, err := awaitChild(deps, context.Background(), saved, false)
 	require.NoError(t, err)
-	require.Equal(t, jobdb.DependencyTarget{JobID: "A"}, binding.Target)
+	require.Equal(t, jobdb.ExactDependencyTarget{JobID: "A"}, binding.Target)
 	var obsolete StartedJob
 	require.NoError(t, json.Unmarshal([]byte(`{"target":{"goal":"G"}}`), &obsolete))
 	for _, input := range []StartedJob{{JobID: "A", Wait: WaitPolicy{On: "goal"}}, obsolete, {JobID: "A", TenantID: "other"}} {

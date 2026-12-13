@@ -4,6 +4,7 @@ package joblabel_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -20,14 +21,18 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtimetest"
 	"github.com/stretchr/testify/require"
 )
 
 func fixture(t *testing.T) (context.Context, *sqlite.Runtime, jobdb.JobKey) {
 	t.Helper()
+	return fixtureAt(t, filepath.Join(t.TempDir(), "jobs.db"))
+}
+
+func fixtureAt(t *testing.T, path string) (context.Context, *sqlite.Runtime, jobdb.JobKey) {
+	t.Helper()
 	ctx := celltest.Context(context.Background())
-	runtime, err := sqlite.NewFromConfig(ctx, sqlite.Config{DBPath: filepath.Join(t.TempDir(), "jobs.db"), Projects: celltest.UnrestrictedProjects{}})
+	runtime, err := sqlite.NewFromConfig(ctx, sqlite.Config{DBPath: path, Projects: celltest.UnrestrictedProjects{}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, runtime.Close(ctx)) })
 	job, err := celltest.Submit(runtime, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{
@@ -246,18 +251,20 @@ func TestJobLabelsTerminalAndRetained(t *testing.T) {
 	require.Len(t, archived.Jobs, 1)
 	require.Equal(t, view.Labels, joblist.JobFromSummary(archived.Jobs[0]).Labels)
 	t.Run("synthetic-terminal", func(t *testing.T) {
-		syntheticCtx := runtimetest.PrimaryGoalContext(ctx)
-		job, err := celltest.Submit(runtime, syntheticCtx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{
-			TenantId: key.TenantId, JobID: "synthetic-source", Cell: "test", CellRepo: "example.test/test", JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil),
-		}})
+		path := filepath.Join(t.TempDir(), "history.db")
+		syntheticCtx, history, original := fixtureAt(t, path)
+		synthetic := jobdb.JobKey{TenantId: original.TenantId, JobId: "synthetic-terminal"}
+		db, err := sql.Open("sqlite", path)
 		require.NoError(t, err)
-		goal, err := runtime.FailGoal(syntheticCtx, jobdb.FailGoalRequest{GoalKey: jobdb.GoalKey{TenantId: key.TenantId, GoalID: job.GoalID}, Message: "synthetic test record"})
+		defer db.Close()
+		_, err = db.Exec(`INSERT INTO jobdb_jobs(tenant_id,job_id,goal_id,cell_id,cell_name,cell_repo,job_type,route_job_type,initial_payload_digest,created_at_ns,updated_at_ns,available_at_ns,archived_at_ns,completion_status,completion_detail,record_kind,goal_failure)
+			SELECT tenant_id,?,'historical',cell_id,cell_name,cell_repo,?,'','',created_at_ns,updated_at_ns,available_at_ns,updated_at_ns,'failed','synthetic test record',?,? FROM jobdb_jobs WHERE tenant_id=? AND job_id=?`,
+			synthetic.JobId, jobdb.GoalFailureJobType, jobdb.JobRecordMigratedGoalFailure, `{"code":"goal_failed","goalId":"historical","message":"synthetic test record","failedAt":"2026-11-01T00:00:00Z"}`, original.TenantId, original.JobId)
 		require.NoError(t, err)
-		synthetic := jobdb.JobKey{TenantId: key.TenantId, JobId: goal.FailureJobID}
-		info, err := runtime.GetJob(syntheticCtx, synthetic)
+		info, err := history.GetJob(syntheticCtx, synthetic)
 		require.NoError(t, err)
 		require.True(t, info.RecordKind.IsTerminalRecord())
-		_, err = joblabel.SetJobLabel(syntheticCtx, runtime, synthetic, "label", "foe", joblabel.Blue, 0)
+		_, err = joblabel.SetJobLabel(syntheticCtx, history, synthetic, "label", "foe", joblabel.Blue, 0)
 		require.ErrorIs(t, err, jobdb.ErrJobNotFound)
 	})
 	_, err = joblabel.RemoveJobLabel(ctx, runtime, jobdb.JobKey{TenantId: key.TenantId, JobId: "absent"}, "before", 1)

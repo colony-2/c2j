@@ -105,7 +105,6 @@ func TestClearCrashConcernRecovery(t *testing.T) {
 			after, err := rt.GetJob(ctx, key)
 			require.NoError(t, err)
 			require.Equal(t, jobdb.JobStatusReady, after.Status)
-			require.Equal(t, before.GoalID, after.GoalID)
 			require.Equal(t, before.NextRoute, after.NextRoute)
 			require.Equal(t, before.ClientPayload, after.ClientPayload)
 			require.Equal(t, before.ClientPayloadRevision, after.ClientPayloadRevision)

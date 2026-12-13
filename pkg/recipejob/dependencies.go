@@ -25,18 +25,7 @@ func ListDependencyWaits(ctx context.Context, reader interface {
 	if request.PageSize < 0 {
 		return jobdb.ListDependencyWaitsResponse{}, fmt.Errorf("page size must not be negative")
 	}
-	page, err := reader.ListDependencyWaits(ctx, request)
-	if err != nil {
-		return jobdb.ListDependencyWaitsResponse{}, err
-	}
-	if page.Waits != nil {
-		waits := make([]jobdb.DependencyWaitInfo, len(page.Waits))
-		for index, wait := range page.Waits {
-			waits[index] = exactDependencyWait(wait)
-		}
-		page.Waits = waits
-	}
-	return page, nil
+	return reader.ListDependencyWaits(ctx, request)
 }
 
 func GetDependencyWait(ctx context.Context, reader interface {
@@ -48,36 +37,5 @@ func GetDependencyWait(ctx context.Context, reader interface {
 	if strings.TrimSpace(key.WaitID) == "" {
 		return jobdb.DependencyWaitInfo{}, fmt.Errorf("wait ID is required")
 	}
-	wait, err := reader.GetDependencyWait(ctx, key)
-	if err != nil {
-		return jobdb.DependencyWaitInfo{}, err
-	}
-	return exactDependencyWait(wait), nil
-}
-
-func exactDependencyWait(wait jobdb.DependencyWaitInfo) jobdb.DependencyWaitInfo {
-	var dependencies []jobdb.DependencyResolution
-	if wait.Dependencies != nil {
-		dependencies = make([]jobdb.DependencyResolution, 0, len(wait.Dependencies))
-	}
-	var failedIndex *int
-	for index, dependency := range wait.Dependencies {
-		if dependency.Target.GoalID != "" {
-			continue
-		}
-		if wait.FailedDependencyIndex != nil && *wait.FailedDependencyIndex == index {
-			position := len(dependencies)
-			failedIndex = &position
-		}
-		if dependency.Failure != nil && (dependency.Failure.GoalID != "" || dependency.Failure.Code == "goal_failed") {
-			dependency.Failure = nil
-		}
-		dependencies = append(dependencies, dependency)
-	}
-	if wait.Failure != nil && (wait.Failure.GoalID != "" || wait.Failure.Code == "goal_failed" || (wait.FailedDependencyIndex != nil && failedIndex == nil)) {
-		wait.Failure = nil
-	}
-	wait.FailedDependencyIndex = failedIndex
-	wait.Dependencies = dependencies
-	return wait
+	return reader.GetDependencyWait(ctx, key)
 }

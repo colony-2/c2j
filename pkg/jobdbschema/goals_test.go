@@ -107,8 +107,6 @@ func TestHistoricalWaitForwardingIndividualCapabilities(t *testing.T) {
 			require.Equal(t, req, got)
 			return want, failure
 		}}
-		_, broad := any(registry).(jobdb.GoalRuntime)
-		require.False(t, broad)
 		require.NotContains(t, methodNames(registry), "AddGoalCandidate")
 		engine := WorkflowEngine{Registry: registry}
 		got, err := engine.GetDependencyWait(ctx, req)
@@ -132,8 +130,6 @@ func TestHistoricalWaitForwardingIndividualCapabilities(t *testing.T) {
 			require.Equal(t, req, got)
 			return want, failure
 		}}
-		_, broad := any(registry).(jobdb.GoalRuntime)
-		require.False(t, broad)
 		require.NotContains(t, methodNames(registry), "AddGoalCandidate")
 		engine := WorkflowEngine{Registry: registry}
 		got, err := engine.ListDependencyWaits(ctx, req)

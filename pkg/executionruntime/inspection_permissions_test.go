@@ -83,7 +83,6 @@ func TestTaskInspectionUsesBackendReadPermissions(t *testing.T) {
 			childLease := claim(child)
 			descendant := submit(childLease, "cell", "descendant")
 			unrelated := submit(nil, "other-cell", "unrelated")
-			require.NotEqual(t, self.GoalID, unrelated.GoalID)
 			meta, err := json.Marshal(starter.JobMetadata{ParentTenantID: "tenant", ParentJobID: self.JobKey.JobId})
 			require.NoError(t, err)
 			pretender, err := rt.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", Cell: "cell", CellRepo: "example.test/cell", JobType: "pretender", Metadata: meta, Data: jobdb.NewTaskDataOrPanic(nil)}})

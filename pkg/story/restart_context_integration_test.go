@@ -448,10 +448,6 @@ outputs:
 `, true)
 			info, err := f.runtime.GetJob(f.ctx, f.key)
 			require.NoError(t, err)
-			goalKey := jobdb.GoalKey{TenantId: f.key.TenantId, GoalID: info.GoalID}
-			goal, err := f.runtime.GetGoal(f.ctx, goalKey)
-			require.NoError(t, err)
-			require.Equal(t, jobdb.GoalOpen, goal.State)
 			st := f.story(t, f.key)
 			require.NotEmpty(t, st.RestartScopes)
 			req := story.RestartRecipeJobRequest{ProjectID: f.key.TenantId, JobID: f.key.JobId, ScopeID: st.Root.RestartScopeID, RequestID: "repair-attempt"}
@@ -465,17 +461,16 @@ outputs:
 			require.Equal(t, info.CellID, accepted.CellID)
 			require.Equal(t, info.Cell, accepted.Cell)
 			require.Equal(t, info.CellRepo, accepted.CellRepo)
-			require.NotEqual(t, info.GoalID, accepted.GoalID)
 			f.task.fail.Store(false)
 			f.run(t, jobdb.JobKey{TenantId: restarted.TenantID, JobId: restarted.JobID})
-			goal, err = f.runtime.GetGoal(f.ctx, goalKey)
+			sourceAfter, err := f.runtime.GetJob(f.ctx, f.key)
 			require.NoError(t, err)
-			require.Equal(t, jobdb.GoalOpen, goal.State, "independent restart cannot settle the source legacy goal")
+			require.Equal(t, info, sourceAfter)
 			again, err := f.service.RestartRecipeJob(f.ctx, req)
 			require.NoError(t, err)
 			require.Equal(t, restarted, again)
 			// Reconcile duplicate operator/network retries even after the new
-			// candidate has closed the goal. Every caller must get one identity.
+			// job has completed. Every caller must get one identity.
 			var retries sync.WaitGroup
 			for i := 0; i < 8; i++ {
 				retries.Go(func() {
@@ -633,14 +628,11 @@ func TestExactJobBrokerRestartReceiptReplay(t *testing.T) {
 			ref := *first.Ref
 			require.NotEmpty(t, ref.JobID)
 			require.Equal(t, jobref.Ref{TenantID: f.key.TenantId, JobID: ref.JobID, Cell: original.Cell, CellID: original.CellID, CellRepo: original.CellRepo}, ref)
-			destination, err := f.runtime.GetJob(f.ctx, ref.Key())
-			require.NoError(t, err)
-			require.NotEqual(t, original.GoalID, destination.GoalID)
 			f.task.fail.Store(false)
 			f.run(t, ref.Key())
-			goal, err := f.runtime.GetGoal(f.ctx, jobdb.GoalKey{TenantId: ref.TenantID, GoalID: destination.GoalID})
+			completed, err := f.runtime.GetJob(f.ctx, ref.Key())
 			require.NoError(t, err)
-			require.Equal(t, jobdb.GoalSucceeded, goal.State)
+			require.Equal(t, jobdb.JobStatusCompleted, completed.Status)
 			replay, err := client.Restart(f.ctx, request)
 			require.NoError(t, err)
 			require.Equal(t, first, replay)

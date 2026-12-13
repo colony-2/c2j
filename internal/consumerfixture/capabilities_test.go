@@ -43,8 +43,6 @@ func TestC05RetainedServerCapabilities(t *testing.T) {
 				rt, err = remote.New(server.URL, server.Client())
 				require.NoError(t, err)
 			}
-			require.True(t, retained.SupportsPrimaryGoalSelection())
-			require.Equal(t, db.JobGoalCapabilities(), retained.JobGoalCapabilities())
 			celltest.Create(t, rt, "tenant", "test", "example.test/test")
 			admin := rt.(jobdb.ConfigurationAdmin)
 			revision, err := admin.SetTenantConfigurationValue(ctx, jobdb.SetTenantConfigurationValueRequest{TenantID: "tenant", Name: "setting", Value: json.RawMessage(`{"n":9007199254740993}`)})
@@ -91,10 +89,10 @@ func TestC05RetainedServerCapabilities(t *testing.T) {
 			require.ErrorIs(t, rt.ClearCrashConcern(ctx, jobdb.ClearCrashConcernRequest{JobKey: owner.JobKey, Reason: "active"}), jobdb.ErrConflict)
 			require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: owner.JobKey, Reason: "stop"}))
 			require.ErrorIs(t, renewed.KeepAlive(ctx), jobdb.ErrExecutionLeaseLost)
-			// The prior candidate is now terminal, so selected admission is legal.
-			selected, err := rt.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "selected", GoalID: owner.GoalID, JobType: "work", Cell: "test", CellRepo: "example.test/test", Data: jobdb.NewTaskDataOrPanic(nil)}})
+			// Ordinary submission still works after cancellation.
+			selected, err := rt.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "selected", JobType: "work", Cell: "test", CellRepo: "example.test/test", Data: jobdb.NewTaskDataOrPanic(nil)}})
 			require.NoError(t, err)
-			require.Equal(t, owner.GoalID, selected.GoalID)
+			require.Equal(t, "selected", selected.JobKey.JobId)
 			require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: child.JobKey}))
 			deleted, err := rt.(jobdb.JobDeletionRuntime).DeleteJobs(ctx, jobdb.DeleteJobsRequest{TenantID: "tenant", JobIDs: []string{child.JobKey.JobId}, DryRun: true})
 			require.NoError(t, err)

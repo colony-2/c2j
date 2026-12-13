@@ -12,9 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/segmentio/ksuid"
-
 	"github.com/colony-2/c2j/internal/celltest"
+	"github.com/colony-2/c2j/internal/exactjobpairing"
 	"github.com/colony-2/c2j/pkg/jobdbschema"
 	"github.com/colony-2/c2j/pkg/jobref"
 	"github.com/colony-2/c2j/pkg/recipejob"
@@ -34,9 +33,6 @@ func TestExactJobConsumerReceiptsAndRestart(t *testing.T) {
 			for _, registered := range []bool{false, true} {
 				t.Run(fmt.Sprintf("schema-registered=%t", registered), func(t *testing.T) {
 					tenant := "tenant"
-					if backend == "postgres" {
-						tenant = ksuid.New().String()
-					}
 					ctx := celltest.Context(context.Background())
 					var rt jobdb.ConsumerRuntime = toy.New(toy.WithProjects(jobdbcelltest.UnrestrictedProjects{}))
 					if backend == "sqlite" || backend == "http" {
@@ -46,9 +42,8 @@ func TestExactJobConsumerReceiptsAndRestart(t *testing.T) {
 						rt = db
 					}
 					if backend == "postgres" {
-						var err error
-						rt, err = remote.New(os.Getenv("C2J_EXACT_JOB_TEST_URL"), nil)
-						require.NoError(t, err)
+						endpoint := exactjobpairing.Open(t, backend)
+						tenant, rt = endpoint.Tenant, endpoint.Client(t, nil)
 					}
 					celltest.Create(t, rt, tenant, "app", "example.test/app")
 					var routesMu sync.Mutex

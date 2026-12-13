@@ -624,9 +624,6 @@ func (e *guardedTestEngine) CellRegistry() jobdb.CellRuntime { return e.guard }
 func (e *guardedTestEngine) SubmitJobRef(ctx context.Context, job jobdb.SubmitJob) (jobref.Ref, error) {
 	return e.Engine.(jobref.Submitter).SubmitJobRef(ctx, job)
 }
-func (e *guardedTestEngine) GetGoal(ctx context.Context, key jobdb.GoalKey) (jobdb.GoalInfo, error) {
-	return e.guard.GetGoal(ctx, key)
-}
 func (e *guardedTestEngine) RegisterWorkers(ws *jobworkflow.WorkSet) error {
 	copy := *ws
 	copy.TaskWorkers = make(map[string]jobworkflow.TaskWorker, len(ws.TaskWorkers))
