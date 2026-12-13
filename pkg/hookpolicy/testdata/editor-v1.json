@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "hook": "check.yaml",
+  "cases": [
+    {
+      "name": "absent inherits",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"candidate"}}}}}},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C0"}
+      },
+      "source": "tenant",
+      "entry": {"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"candidate"}}}
+    },
+    {
+      "name": "clear without a default",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T0"},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C0"}
+      },
+      "scope": "cell", "edit": {"hook":"check.yaml","operation":"clear"},
+      "expected_write": "cell-set", "next_revision": "C1",
+      "expected_value": {"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"secrets":{},"jobs":{}}},"source_trust":{}}}},
+      "source": "cell", "entry": {"perms":{"jobdb":{}}}
+    },
+    {
+      "name": "inherit removes the last local entry",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"candidate"}}}}}},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{}}}}}}
+      },
+      "scope": "cell", "edit": {"hook":"check.yaml","operation":"inherit"},
+      "expected_write": "cell-remove", "next_revision": "C2",
+      "source": "tenant", "entry": {"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"candidate"}}}
+    },
+    {
+      "name": "inherit keeps unrelated local entries",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T0"},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{}}},"other.yaml":{"perms":{"jobdb":{}}}}}}
+      },
+      "scope": "cell", "edit": {"hook":"check.yaml","operation":"inherit"},
+      "expected_write": "cell-set", "next_revision": "C2",
+      "expected_value": {"version":1,"hooks":{"other.yaml":{"perms":{"jobdb":{"secrets":{},"jobs":{}}},"source_trust":{}}}},
+      "source": "none", "entry": {"perms":{"jobdb":{}}}
+    },
+    {
+      "name": "stale tenant edit",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T0"},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C0"}
+      },
+      "current_tenant": {"tenant_id":"test-tenant","revision":"T1","value":{"version":1,"hooks":{"other.yaml":{"perms":{"jobdb":{}}}}}},
+      "scope": "tenant", "edit": {"hook":"check.yaml","operation":"clear"},
+      "expected_write": "tenant-set", "edit_error": "conflict"
+    },
+    {
+      "name": "stale cell clear",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T0"},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C0"}
+      },
+      "current_cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C1","value":{"version":1,"hooks":{"other.yaml":{"perms":{"jobdb":{}}}}}},
+      "scope": "cell", "edit": {"hook":"check.yaml","operation":"clear"},
+      "expected_write": "cell-set", "edit_error": "conflict"
+    },
+    {
+      "name": "stale inherit cannot remove a newer document",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T0"},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{}}}}}}
+      },
+      "current_cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C2","value":{"version":1,"hooks":{"other.yaml":{"perms":{"jobdb":{}}}}}},
+      "scope": "cell", "edit": {"hook":"check.yaml","operation":"inherit"},
+      "expected_write": "cell-remove", "edit_error": "conflict"
+    },
+    {
+      "name": "inherited delta rejected after a tenant edit",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T0"},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C0"}
+      },
+      "current_tenant": {"tenant_id":"test-tenant","revision":"T1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"candidate"}}}}}},
+      "scope": "cell", "edit": {"hook":"check.yaml","operation":"remove","submit_jobs":true},
+      "edit_error": "local-entry-required"
+    },
+    {
+      "name": "local null is invalid and does not inherit",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"candidate"}}}}}},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C1","value":null}
+      },
+      "scope": "cell", "edit": {"hook":"check.yaml","operation":"inherit"},
+      "view_error": "nulls", "edit_error": "nulls"
+    },
+    {
+      "name": "tenant null is not absence",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T1","value":null},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C0"}
+      },
+      "view_error": "nulls"
+    },
+    {
+      "name": "malformed local trust is not empty",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T0"},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"secrets":{"resolve":["TEST_NAME"]}}}}}}}
+      },
+      "scope": "cell", "edit": {"hook":"check.yaml","operation":"clear"},
+      "view_error": "source_trust", "edit_error": "source_trust"
+    },
+    {
+      "name": "ambiguous local trust fields invalidate the view and edit",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"candidate"}}}}}},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"commit","Mode":"commit","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}}
+      },
+      "scope": "cell", "edit": {"hook":"check.yaml","operation":"clear"},
+      "view_error": "unknown field", "edit_error": "unknown field"
+    },
+    {
+      "name": "noncanonical tenant trust fields invalidate the view and edit",
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"commit","Commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C0"}
+      },
+      "scope": "tenant", "edit": {"hook":"check.yaml","operation":"clear"},
+      "view_error": "unknown field", "edit_error": "unknown field"
+    },
+    {
+      "name": "policy stays with the same ID after reassignment",
+      "registry_before": [{"cell_id":"cell-A","repository":"example.test/old"}],
+      "registry_after": [{"cell_id":"cell-A","repository":"example.test/new"},{"cell_id":"cell-B","repository":"example.test/old"}],
+      "view": {
+        "tenant": {"tenant_id":"test-tenant","revision":"T0"},
+        "cell": {"tenant_id":"test-tenant","cell_id":"cell-A","revision":"C1","value":{"version":1,"hooks":{"check.yaml":{"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"commit","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}}
+      },
+      "source": "cell", "entry": {"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"commit","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
+      "other_cell": {"tenant_id":"test-tenant","cell_id":"cell-B","revision":"C0"},
+      "other_source": "none"
+    }
+  ]
+}

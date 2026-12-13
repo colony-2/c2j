@@ -205,19 +205,21 @@ are supported, including secret resolution, job submission, and limits. No grant
 means no hook JobDB capabilities; ordinary operation defaults do not restore them.
 The secret provider retains the final authorization decision.
 
-Choose `--tenant-wide` or `--cell CELL` explicitly. `CELL` accepts a configured
-cell name or repository reference. `--jobdb URI` selects the tenant; endpoint
+Choose `--tenant-wide` or `--cell CELL` explicitly. `CELL` accepts a registered
+name or alias, not a repository locator. The editor resolves it to the immutable
+cell ID. `--jobdb URI` selects the tenant; endpoint
 configuration and `--embed` follow the other c2j administration commands.
 
 ```sh
 c2j hooks perms add .c2/recipes/hooks/check.yaml \
   --tenant-wide --secret TEST_TOKEN --trust-candidate-code
 
+c2j hooks perms clear .c2/recipes/hooks/check.yaml --cell service
 c2j hooks perms add .c2/recipes/hooks/check.yaml \
   --cell service --submit-jobs --trust-candidate-code
 
 c2j hooks perms remove .c2/recipes/hooks/check.yaml \
-  --cell service --secret TEST_TOKEN
+  --cell service --submit-jobs
 
 c2j hooks perms get .c2/recipes/hooks/check.yaml --cell service
 c2j hooks perms list --all-cells
@@ -225,21 +227,23 @@ c2j hooks perms clear .c2/recipes/hooks/check.yaml --cell service
 c2j hooks perms inherit .c2/recipes/hooks/check.yaml --cell service
 ```
 
-All commands default to human-readable output showing the tenant, scope,
-configuration revision, permission source, grants, trust conditions, and limits.
-Edits also print a confirmation. `list --all-cells` groups stored policies by
-repository; individual cell queries show effective entries, including inherited
-tenant defaults. Empty overrides are shown as having no grants.
+Cell reads show the stored tenant and cell values and their independent
+revisions, plus the effective entries and their sources. They are not an atomic
+two-scope read. `list --all-cells` lists configured policies by cell ID for the
+cells visible to the caller. Edits report the new snapshot of the edited scope
+only; use `get` or `list` to refresh the effective view.
 
-For scripts, add `--json` to retain the JSON response format:
+For scripts, add `--json`:
 
 ```sh
 c2j hooks perms list --all-cells --json
 c2j hooks perms get .c2/recipes/hooks/check.yaml --cell service --json
 ```
 
-`--json` also applies to `add`, `remove`, `set`, `clear`, and `inherit`; JSON
-stdout contains only the response, without the human-readable confirmation.
+Each snapshot has `tenant_id`, `revision`, optional `cell_id`, and a `value`
+field only when stored. `get` and scoped `list` report `tenant`, optional `cell`,
+and `hooks`; `list --all-cells` reports `tenant` and `cells`. Edits report
+`operation` and `snapshot`.
 
 | Command | Effect |
 | --- | --- |
@@ -248,14 +252,25 @@ stdout contains only the response, without the human-readable confirmation.
 | `set HOOK --policy-json JSON` | Replace this hook's entire permission and trust entry; `-` reads stdin. |
 | `clear HOOK` | Store an explicit deny for this hook. |
 | `inherit HOOK --cell CELL` | Remove the cell override, restoring tenant inheritance. |
-| `get HOOK` / `list` | Show effective entries, source scope, repository, tenant, and configuration revision. |
+| `get HOOK` / `list` | Show stored values, revisions and effective entries with their sources. |
 | `list --all-cells` | Show tenant defaults and configured cell documents. |
 
 A cell entry replaces the tenant entry for that hook. An absent override inherits;
-an empty override denies. Cell `add` and `remove` first copy the effective entry
-when no override exists. That copy stops tracking subsequent tenant edits.
-Tenant defaults are not a mandatory ceiling. Job-wide and callsite limits still
-apply. Writes compare the configuration revision and fail on concurrent edits.
+an explicitly empty override denies, even if a tenant default is added later.
+Cell `add` and `remove` require an existing local entry. Use `set` to provide a
+complete override, or `clear` to start with no grants. Each write uses only the
+edited scope's revision and fails on a concurrent change; provide
+`--expected-revision` to apply a revision from an earlier read. Tenant defaults
+are not a mandatory ceiling. Job-wide and callsite limits still apply.
+
+An admin client can delete a stored tenant default with
+`Editor.Apply(ctx, tenantSnapshot, PolicyEdit{Hook: path, Operation: DeleteTenantEntry})`.
+This is not a CLI command. It removes just that path, or removes just the
+tenant policy key if that path was the last entry. It rejects a cell snapshot,
+an absent entry, and invalid stored policy. A revision conflict is returned
+without a reread or retry. The cell override is untouched. Deleting a tenant
+default can change grants on a later worker read when no applicable legacy
+repository override supplies the hook entry.
 
 `add` requires either `--trust-candidate-code` or `--candidate-commit FULL_SHA`.
 The latter still requires the invocation's **candidate** to equal that commit,
@@ -276,10 +291,19 @@ each granted capability. Changing existing trust through `add` requires
 }
 ```
 
-Storage uses `_c2j_hook_policy_tenant` and one
-`_c2j_hook_policy_cell_<sha256(canonical repository identity)>` value per configured
-cell. Documents contain `version: 1`, a `hooks` map, and, for cells, a `repository`
-binding. Malformed relevant documents fail closed.
+The editor stores `_c2j_hook_policy_tenant` in tenant configuration and
+`_c2j_hook_policy_local` in cell-local configuration. The cell document contains
+`version: 1` and a `hooks` map, with no repository field. It stays with the cell ID
+after a repository change. The editor requires exact JSON field names, including
+for source trust; case variants are invalid. Literal JSON `null` is invalid, not
+absence. Malformed relevant policy is not used and does not fall back to
+inheritance.
+
+The editor neither reads nor migrates repository-keyed overrides. **These
+cell-local edits do not yet affect workers.** Until the separate worker rollout,
+workers still use the existing tenant default key and their legacy
+`_c2j_hook_policy_cell_<sha256(canonical repository identity)>` documents. A CLI
+effective view of cell-local policy is not a report of current worker authority.
 
 With execution-scoped hook policy, an enabled hook uses the same configuration
 snapshot as ordinary `context.config` inputs. JobDB caches the first successful

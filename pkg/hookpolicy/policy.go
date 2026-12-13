@@ -1,4 +1,4 @@
-// Package hookpolicy implements per-hook tenant defaults and repository overrides.
+// Package hookpolicy implements per-hook tenant defaults and cell overrides.
 // Configuration is administrative data; recipes can request but cannot create grants.
 package hookpolicy
 
@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -16,6 +17,7 @@ import (
 	"github.com/colony-2/c2j/pkg/permissions"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"gopkg.in/yaml.v3"
+	strictjson "sigs.k8s.io/json"
 )
 
 const TenantKey = "_c2j_hook_policy_tenant"
@@ -71,10 +73,22 @@ func Identity(repository string) (string, error) {
 	return id, nil
 }
 
-// Decode rejects unknown, null and duplicate fields, including within perms.
+// Decode requires exact JSON field names for administrative policy and rejects
+// unknown, null, and duplicate fields, including within perms.
 func Decode(raw []byte, out any) error {
-	var n yaml.Node
-	if err := yaml.Unmarshal(raw, &n); err != nil {
+	if err := checkPolicyFields(raw); err != nil {
+		return err
+	}
+	strictErrors, err := strictjson.UnmarshalStrict(raw, out)
+	if err != nil {
+		return err
+	}
+	return errors.Join(strictErrors...)
+}
+
+func checkPolicyFields(raw []byte) error {
+	var node yaml.Node
+	if err := yaml.Unmarshal(raw, &node); err != nil {
 		return err
 	}
 	var check func(*yaml.Node) error
@@ -99,7 +113,12 @@ func Decode(raw []byte, out any) error {
 		}
 		return nil
 	}
-	if err := check(&n); err != nil {
+	return check(&node)
+}
+
+// decodeLegacyPolicy retains the existing repository-policy reader behavior.
+func decodeLegacyPolicy(raw []byte, out *Document) error {
+	if err := checkPolicyFields(raw); err != nil {
 		return err
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -175,8 +194,15 @@ func (e Entry) Validate() error {
 	return nil
 }
 func (d Document) Validate(repository string) error {
-	if d.Version != 1 || d.Repository != repository || d.Hooks == nil {
-		return fmt.Errorf("invalid hook policy version, repository binding, or hooks map")
+	if d.Repository != repository {
+		return fmt.Errorf("invalid hook policy repository binding")
+	}
+	return d.validateEntries()
+}
+
+func (d Document) validateEntries() error {
+	if d.Version != 1 || d.Hooks == nil {
+		return fmt.Errorf("invalid hook policy version or hooks map")
 	}
 	for p, e := range d.Hooks {
 		if _, err := Path(p); err != nil {
@@ -197,7 +223,7 @@ func Capture(s jobdb.ConfigurationSnapshot, repository string) (Snapshot, error)
 	for key, dest := range documents {
 		if raw, ok := s.Values[key]; ok {
 			var d Document
-			if err := Decode(raw, &d); err != nil {
+			if err := decodeLegacyPolicy(raw, &d); err != nil {
 				return out, fmt.Errorf("%s: %w", key, err)
 			}
 			expected := ""
@@ -303,27 +329,30 @@ func (e Entry) Authority(commit string, parent permissions.State, call *permissi
 }
 func Intersect(a, b permissions.JobDB) permissions.JobDB { return permissions.Intersect(a, b) }
 
-// Edit materializes inheritance for cell edits. An empty override remains explicit.
+// Edit edits an entry in the legacy repository-keyed format.
+// Deprecated: use Editor.Apply for administrative writes by cell ID.
 func Edit(s Snapshot, cell bool, hook, operation string, names []string, submit bool, trust Trust, replace bool, entry *Entry) (Document, error) {
+	base, repository := s.Tenant, ""
+	if cell {
+		base, repository = s.Cell, s.Repository
+	}
+	return editDocument(base, repository, cell, PolicyEdit{Hook: hook, Operation: operation, Secrets: names, SubmitJobs: submit, Trust: trust, Replace: replace, Entry: entry})
+}
+
+func editDocument(base *Document, repository string, cell bool, edit PolicyEdit) (Document, error) {
+	hook, operation := edit.Hook, edit.Operation
 	if _, err := Path(hook); err != nil {
 		return Document{}, err
 	}
-	d := Document{Version: 1, Hooks: map[string]Entry{}}
-	base := s.Tenant
-	if cell {
-		d.Repository = s.Repository
-		base = s.Cell
-	}
+	d := Document{Version: 1, Repository: repository, Hooks: map[string]Entry{}}
 	if base != nil {
 		for p, e := range base.Hooks {
 			d.Hooks[p] = Clone(e)
 		}
 	}
-	e := Empty()
-	if cell {
-		e, _ = s.Select(hook)
-	} else if old, ok := d.Hooks[hook]; ok {
-		e = Clone(old)
+	e, exists := d.Hooks[hook]
+	if !exists {
+		e = Empty()
 	}
 	if e.Perms.JobDB == nil {
 		e.Perms.JobDB = &permissions.JobDB{}
@@ -341,43 +370,54 @@ func Edit(s Snapshot, cell bool, hook, operation string, names []string, submit 
 	case "clear":
 		e = Empty()
 	case "set":
-		if entry == nil {
+		if edit.Entry == nil {
 			return d, fmt.Errorf("policy entry is required")
 		}
-		e = Clone(*entry)
+		if err := edit.Entry.Validate(); err != nil {
+			return d, err
+		}
+		e = Clone(*edit.Entry)
 	case "add", "remove":
-		if len(names) == 0 && !submit {
+		if cell && !exists {
+			return d, ErrLocalEntryRequired
+		}
+		if len(edit.Secrets) == 0 && !edit.SubmitJobs {
 			return d, fmt.Errorf("select --secret or --submit-jobs")
 		}
+		selected := permissions.JobDB{}
+		selected.Secrets.Resolve = edit.Secrets
+		if err := selected.Validate(); err != nil {
+			return d, err
+		}
 		if operation == "add" {
-			if err := trust.Validate(); err != nil {
+			if err := edit.Trust.Validate(); err != nil {
 				return d, err
 			}
 		}
-		for _, n := range names {
+		for _, n := range edit.Secrets {
 			if operation == "remove" {
 				e.Perms.JobDB.Secrets.Resolve = slices.DeleteFunc(e.Perms.JobDB.Secrets.Resolve, func(v string) bool { return v == n })
 				delete(e.Trust.Secrets, n)
 				continue
 			}
-			if old, ok := e.Trust.Secrets[n]; ok && old != trust && !replace {
+			if old, ok := e.Trust.Secrets[n]; ok && old != edit.Trust && !edit.Replace {
 				return d, fmt.Errorf("changing trust requires --replace")
 			}
 			if !slices.Contains(e.Perms.JobDB.Secrets.Resolve, n) {
 				e.Perms.JobDB.Secrets.Resolve = append(e.Perms.JobDB.Secrets.Resolve, n)
 			}
-			e.Trust.Secrets[n] = trust
+			e.Trust.Secrets[n] = edit.Trust
 		}
-		if submit {
+		if edit.SubmitJobs {
 			if operation == "remove" {
-				e.Perms.JobDB.Jobs.Submit = false
+				e.Perms.JobDB.Jobs = permissions.JobPermissions{}
 				e.Trust.Submit = nil
 			} else {
-				if e.Trust.Submit != nil && *e.Trust.Submit != trust && !replace {
+				if e.Trust.Submit != nil && *e.Trust.Submit != edit.Trust && !edit.Replace {
 					return d, fmt.Errorf("changing trust requires --replace")
 				}
 				e.Perms.JobDB.Jobs.Submit = true
-				e.Trust.Submit = &trust
+				e.Trust.Submit = &edit.Trust
 			}
 		}
 	default:

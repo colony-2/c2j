@@ -17,7 +17,12 @@ func TestPolicyInheritanceAndEdits(t *testing.T) {
 	d, err := Edit(s, false, hook, "add", []string{"A", "B"}, true, Trust{Mode: "candidate"}, false, nil)
 	require.NoError(t, err)
 	s.Tenant = &d
-	c, err := Edit(s, true, hook, "remove", []string{"A"}, false, Trust{}, false, nil)
+	_, err = Edit(s, true, hook, "remove", []string{"A"}, false, Trust{}, false, nil)
+	require.ErrorIs(t, err, ErrLocalEntryRequired)
+	override := Entry{Perms: permissions.Spec{JobDB: &permissions.JobDB{}}, Trust: SourceTrust{Secrets: map[string]Trust{"B": {Mode: "candidate"}}, Submit: &Trust{Mode: "candidate"}}}
+	override.Perms.JobDB.Secrets.Resolve = []string{"B"}
+	override.Perms.JobDB.Jobs.Submit = true
+	c, err := Edit(s, true, hook, "set", nil, false, Trust{}, false, &override)
 	require.NoError(t, err)
 	s.Cell = &c
 	e, source := s.Select(hook)
@@ -47,7 +52,7 @@ func TestPolicyInheritanceAndEdits(t *testing.T) {
 	require.Empty(t, e.Perms.JobDB.Secrets.Resolve)
 	require.False(t, e.Perms.JobDB.Jobs.Submit)
 	_, err = Edit(s, true, hook, "add", []string{"A"}, false, Trust{Mode: "commit", Commit: strings.Repeat("a", 40)}, false, nil)
-	require.ErrorContains(t, err, "--replace")
+	require.ErrorIs(t, err, ErrLocalEntryRequired)
 }
 
 func TestPolicyValidationAndAuthority(t *testing.T) {
@@ -79,6 +84,29 @@ func TestPolicyValidationAndAuthority(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, g.Secrets.Resolve)
 	require.False(t, g.Jobs.Submit)
+}
+
+func TestPolicyDecodeRequiresCanonicalFields(t *testing.T) {
+	const canonical = `{"perms":{"jobdb":{"jobs":{"submit":true}}},"source_trust":{"jobdb.jobs.submit":{"mode":"commit","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}`
+	for _, test := range []struct {
+		name, canonical, invalid string
+	}{
+		{"entry field", `"source_trust"`, `"Source_Trust"`},
+		{"capability field", `"jobdb.jobs.submit"`, `"JOBDB.JOBS.SUBMIT"`},
+		{"trust mode", `"mode"`, `"Mode"`},
+		{"commit field", `"commit":`, `"Commit":`},
+		{"ambiguous mode", `"mode":"commit"`, `"mode":"commit","Mode":"commit"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var entry Entry
+			require.ErrorContains(t, Decode([]byte(strings.Replace(canonical, test.canonical, test.invalid, 1)), &entry), "unknown field")
+		})
+	}
+	var entry Entry
+	require.NoError(t, Decode([]byte(strings.Replace(canonical, `"mode"`, `"m\u006fde"`, 1)), &entry))
+	require.NoError(t, entry.Validate())
+	require.Equal(t, &Trust{Mode: "commit", Commit: strings.Repeat("a", 40)}, entry.Trust.Submit)
+	require.ErrorContains(t, Decode([]byte(strings.Replace(canonical, `"mode":"commit"`, `"mode":"commit","m\u006fde":"commit"`, 1)), &entry), "duplicate")
 }
 
 func TestCellCreationRequiresSourceTrustAndRespectsChildCeiling(t *testing.T) {

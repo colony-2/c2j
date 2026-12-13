@@ -10,16 +10,37 @@ import (
 	"github.com/colony-2/c2j/pkg/hookpolicy"
 )
 
-const hookPolicyNote = "Cell entries replace defaults for this hook. Updates affect new jobs; tenant edits do not change cell overrides or running jobs."
+const hookPolicyNote = "Cell-local policies are available in this editor; they require a separate worker rollout before they affect execution."
 
-type hookPolicyView struct {
-	Effective hookpolicy.Entry `json:"effective"`
-	Source    string           `json:"source"`
+type hookPolicyReadOutput struct {
+	hookpolicy.PolicyView
+	Hooks map[string]hookpolicy.EffectiveEntry `json:"hooks"`
 }
 
-func writeHookPolicies(w io.Writer, operation, tenant, scope, repository, revision string, entries map[string]hookPolicyView, jsonOutput bool) error {
+func writeHookPolicies(writer io.Writer, view hookpolicy.PolicyView, hook string, jsonOutput bool) error {
+	entries, err := view.Entries(hook)
+	if err != nil {
+		return err
+	}
 	if jsonOutput {
-		return json.NewEncoder(w).Encode(map[string]any{"tenant": tenant, "scope": scope, "repository": repository, "revision": revision, "hooks": entries, "note": hookPolicyNote})
+		return json.NewEncoder(writer).Encode(hookPolicyReadOutput{PolicyView: view, Hooks: entries})
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "Tenant: %s\n", view.Tenant.TenantID)
+	appendStoredPolicy(&out, view.Tenant)
+	if view.Cell != nil {
+		appendStoredPolicy(&out, *view.Cell)
+	}
+	out.WriteString("\nEffective hook policies:\n")
+	appendHookPolicies(&out, entries)
+	fmt.Fprintf(&out, "\n%s\n", hookPolicyNote)
+	_, err = io.WriteString(writer, out.String())
+	return err
+}
+
+func writeHookEdit(writer io.Writer, snapshot hookpolicy.PolicySnapshot, operation, hook string, jsonOutput bool) error {
+	if jsonOutput {
+		return json.NewEncoder(writer).Encode(map[string]any{"operation": operation, "snapshot": snapshot})
 	}
 	var out strings.Builder
 	switch operation {
@@ -28,55 +49,60 @@ func writeHookPolicies(w io.Writer, operation, tenant, scope, repository, revisi
 	case "clear":
 		out.WriteString("Cleared hook permissions (explicit deny).\n")
 	case "inherit":
-		out.WriteString("Removed cell override; tenant inheritance restored.\n")
+		out.WriteString("Removed local hook entry; it now inherits tenant defaults.\n")
 	}
-	fmt.Fprintf(&out, "Tenant: %s\nRevision: %s\n", tenant, revision)
-	if scope == "cell" {
-		fmt.Fprintf(&out, "Cell: %s\n", repository)
-	} else {
-		out.WriteString("Scope: tenant defaults\n")
+	fmt.Fprintf(&out, "Tenant: %s\n", snapshot.TenantID)
+	appendStoredPolicy(&out, snapshot)
+	if operation != "inherit" {
+		document, err := snapshot.Document()
+		if err != nil {
+			return err
+		}
+		source := "tenant"
+		if snapshot.CellID != "" {
+			source = "cell"
+		}
+		appendHookPolicies(&out, map[string]hookpolicy.EffectiveEntry{hook: {Effective: document.Hooks[hook], Source: source}})
 	}
-	appendHookPolicies(&out, entries)
 	fmt.Fprintf(&out, "\n%s\n", hookPolicyNote)
-	_, err := io.WriteString(w, out.String())
+	_, err := io.WriteString(writer, out.String())
 	return err
 }
 
-func writeAllHookPolicies(w io.Writer, tenant, revision string, policies map[string]hookpolicy.Document, jsonOutput bool) error {
+func writeAllHookPolicies(writer io.Writer, tenant hookpolicy.PolicySnapshot, cells []hookpolicy.PolicySnapshot, jsonOutput bool) error {
+	sort.Slice(cells, func(i, j int) bool { return cells[i].CellID < cells[j].CellID })
 	if jsonOutput {
-		return json.NewEncoder(w).Encode(map[string]any{"tenant": tenant, "revision": revision, "policies": policies})
+		return json.NewEncoder(writer).Encode(map[string]any{"tenant": tenant, "cells": cells})
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "Tenant: %s\nRevision: %s\n", tenant, revision)
-	if len(policies) == 0 {
+	fmt.Fprintf(&out, "Tenant: %s\n", tenant.TenantID)
+	if tenant.Value == nil && len(cells) == 0 {
 		out.WriteString("No hook policies configured.\n")
 	}
-	// Sort by repository for people, not by the hashed configuration key.
-	documents := make([]hookpolicy.Document, 0, len(policies))
-	for _, d := range policies {
-		documents = append(documents, d)
-	}
-	sort.Slice(documents, func(i, j int) bool { return documents[i].Repository < documents[j].Repository })
-	for _, d := range documents {
-		source := "tenant"
-		if d.Repository == "" {
-			out.WriteString("\nTenant defaults\n")
-		} else {
-			source = "cell"
-			fmt.Fprintf(&out, "\nCell: %s\n", d.Repository)
-		}
-		entries := make(map[string]hookPolicyView, len(d.Hooks))
-		for path, entry := range d.Hooks {
-			entries[path] = hookPolicyView{Effective: entry, Source: source}
-		}
-		appendHookPolicies(&out, entries)
+	appendStoredPolicy(&out, tenant)
+	for _, snapshot := range cells {
+		appendStoredPolicy(&out, snapshot)
 	}
 	fmt.Fprintf(&out, "\n%s\n", hookPolicyNote)
-	_, err := io.WriteString(w, out.String())
+	_, err := io.WriteString(writer, out.String())
 	return err
 }
 
-func appendHookPolicies(out *strings.Builder, entries map[string]hookPolicyView) {
+func appendStoredPolicy(out *strings.Builder, snapshot hookpolicy.PolicySnapshot) {
+	if snapshot.CellID == "" {
+		out.WriteString("Tenant defaults\n")
+	} else {
+		fmt.Fprintf(out, "Cell ID: %s\n", snapshot.CellID)
+	}
+	fmt.Fprintf(out, "  Revision: %s\n", snapshot.Revision)
+	if snapshot.Value == nil {
+		out.WriteString("  Stored policy: absent\n")
+	} else {
+		fmt.Fprintf(out, "  Stored policy: %s\n", snapshot.Value)
+	}
+}
+
+func appendHookPolicies(out *strings.Builder, entries map[string]hookpolicy.EffectiveEntry) {
 	if len(entries) == 0 {
 		out.WriteString("No hook entries configured.\n")
 		return

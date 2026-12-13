@@ -28,11 +28,12 @@ const (
 )
 
 type Handle struct {
-	Runtime       jobdb.ConsumerRuntime
-	CellRestore   jobdb.CellRestoreRuntime
-	Engine        jobworkflow.Engine
-	Configuration jobdb.ConfigurationAdmin
-	Secrets       SecretAdmin
+	Runtime           jobdb.ConsumerRuntime
+	CellRestore       jobdb.CellRestoreRuntime
+	Engine            jobworkflow.Engine
+	Configuration     jobdb.ConfigurationAdmin
+	CellConfiguration jobdb.CellConfigurationAdmin
+	Secrets           SecretAdmin
 	// ImportLease is available for remote runtimes. It never claims work.
 	ImportLease func(context.Context, remoteruntime.LeaseCapability) (jobdb.RenewableExecutionLease, error)
 	cleanup     func() error
@@ -99,14 +100,19 @@ func openRemote(swfURL string, workerTenantID string) (*Handle, error) {
 		return nil, err
 	}
 
+	var cellConfiguration jobdb.CellConfigurationAdmin
+	if workerTenantID == "" {
+		cellConfiguration = baseRuntime
+	}
 	return &Handle{
-		Runtime:       runtime,
-		CellRestore:   baseRuntime,
-		Engine:        engine,
-		ImportLease:   baseRuntime.ImportLease,
-		Configuration: baseRuntime,
-		Secrets:       &remoteSecretAdmin{client: client, base: strings.TrimRight(swfURL, "/")},
-		cleanup:       func() error { return nil },
+		Runtime:           runtime,
+		CellRestore:       baseRuntime,
+		Engine:            engine,
+		ImportLease:       baseRuntime.ImportLease,
+		Configuration:     baseRuntime,
+		CellConfiguration: cellConfiguration,
+		Secrets:           &remoteSecretAdmin{client: client, base: strings.TrimRight(swfURL, "/")},
+		cleanup:           func() error { return nil },
 	}, nil
 }
 
@@ -179,15 +185,18 @@ func openEmbed(ctx context.Context, parsed *url.URL, rawURL string, workerTenant
 	}
 
 	var restore jobdb.CellRestoreRuntime
+	var cellConfiguration jobdb.CellConfigurationAdmin
 	if workerTenantID == "" {
 		restore = localruntime.NewAdminCellRestore(baseRuntime)
+		cellConfiguration = localruntime.NewAdminCellConfiguration(baseRuntime)
 	}
 	return &Handle{
-		Runtime:       runtime,
-		CellRestore:   restore,
-		Engine:        engine,
-		Configuration: baseRuntime,
-		Secrets:       baseRuntime,
+		Runtime:           runtime,
+		CellRestore:       restore,
+		Engine:            engine,
+		Configuration:     baseRuntime,
+		CellConfiguration: cellConfiguration,
+		Secrets:           baseRuntime,
 		cleanup: func() error {
 			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
 			defer shutdownCancel()

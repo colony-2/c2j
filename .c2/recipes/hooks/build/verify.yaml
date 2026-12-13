@@ -610,6 +610,7 @@ state:
                             # Keep named command outcomes visible across repeated success/continue cases.
                             go test -mod=readonly -count=25 -v -timeout=60s ./pkg/worker/commandop -run '^TestCommandDiagnosticsDoNotChangeSuccessOrContinue$'
                             go test -count=1 -v -timeout=10m ./pkg/ops/executiondiag ./pkg/ops/process ./pkg/recipe ./pkg/worker/commandop ./pkg/ops/extensions ./pkg/worker/ops ./pkg/worker/compiler ./cmd/c2j -run 'Test(Compact|ExecutionFailurePresentation|Capture|ExecuteProcessMasksDynamicallyResolvedGitCredentials|CommandCompact|CommandFailure|CommandDiagnostic|ExtensionCompact|ExtensionAutomatic|ExtensionCancellation|ExtensionCollectionFailure|ExtensionResultFailureReasons|ExecutionRequired|PreparedCompletion|CommandDiagnosticsNestedCatchResumeAndReplay|ExtensionExecutionLogCatchAndReplay|TaskWorkerCompact|WithLeaseCLIErrorOutput|VerifyHook)'
+                            go test -mod=readonly -count=1 -v -timeout=5m ./pkg/hookpolicy ./cmd/c2j/internal/cmd -run '^Test(Editor|HookPermission)'
                             # Exercise stamped run modes and lease diagnostics before the broad suite.
                             go test -mod=readonly -count=1 -v -tags=integration -timeout=10m ./cmd/c2j -run '^Test(ReleaseBuildRecordsConsumerVersions|WithLeaseCLIErrorOutput)$'
                             # Preserve tool output through submit --run and both child-recipe fixture engines.
