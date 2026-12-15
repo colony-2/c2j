@@ -11,6 +11,7 @@ import (
 	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/hookpolicy"
+	"github.com/colony-2/c2j/pkg/jobdbschema"
 	coreops "github.com/colony-2/c2j/pkg/ops"
 	"github.com/colony-2/c2j/pkg/permissions"
 	"github.com/colony-2/c2j/pkg/recipe"
@@ -18,9 +19,87 @@ import (
 	"github.com/colony-2/c2j/pkg/swfutil"
 	"github.com/colony-2/c2j/pkg/workflowctl"
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	jobdbcelltest "github.com/colony-2/jobdb/pkg/jobdb/celltest"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 	jobworkflow "github.com/colony-2/jobdb/pkg/workflow"
 	"github.com/stretchr/testify/require"
 )
+
+type pendingHookRuntime struct{ jobdb.ConsumerRuntime }
+
+func (pendingHookRuntime) skipGitTask(name string) bool { return name == hookResolveTaskType }
+
+func TestRequireLiveHookBinding(t *testing.T) {
+	lease := jobdb.JobHandle{JobKey: jobdb.JobKey{TenantId: "tenant"}, CellID: "cell-id", CellRepo: "example.test/owner"}
+	expected := hookOwner{Version: workflowctl.OwnerHookBindingVersion, Tenant: "tenant", CellID: "cell-id", Repository: "https://example.test/owner.git"}
+	for _, saved := range []*hookOwner{nil, &expected} {
+		owner, err := requireLiveHookBinding(saved, lease)
+		require.NoError(t, err)
+		require.Equal(t, expected, owner)
+	}
+	other := expected
+	other.CellID = "other-cell"
+	_, err := requireLiveHookBinding(&other, lease)
+	require.ErrorContains(t, err, "differs from recorded lease ownership")
+
+	lease.JobKey.TenantId = ""
+	_, err = requireLiveHookBinding(nil, lease)
+	require.ErrorContains(t, err, "requires recorded job ownership")
+}
+
+func TestHookBindingOlderSubmission(t *testing.T) {
+	const body = `id: build
+sequence:
+  - id: before_design
+    include: cell://.c2/hooks/check.yaml
+outputs:
+  repository: '${{ sequence.before_design.outputs.repository }}'
+`
+	for _, scenario := range []string{"fresh", "resume-pending-pin", "foreign-policy"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := celltest.Context(context.Background())
+			rt := toy.New(toy.WithProjects(jobdbcelltest.UnrestrictedProjects{}))
+			dir := filepath.Join(t.TempDir(), "owner")
+			workspaceRepo(t, dir, "owner")
+			pin := commitHookFile(t, dir, ".c2/hooks/check.yaml", "id: check\nsequence: []\noutputs: {repository: owner}\n")
+			repo := celltest.Repo(dir)
+			celltest.Create(t, rt, "hooks", "test", repo)
+			start := workflowctl.StartJob{TenantId: "hooks", Cell: "test", CellRepo: repo, RecipeName: "build",
+				JobContext: contextual.JobContext{
+					GitBase:   contextual.GitBaseContext{BaseRepo: repo, BaseRef: pin},
+					Workspace: &contextual.WorkspaceContext{Cell: "test", ScopeID: "root", InitialHash: pin},
+				},
+			}
+			if scenario == "resume-pending-pin" {
+				start.HookPolicyVersion = workflowctl.ExecutionHookPolicyVersion
+			}
+			if scenario == "foreign-policy" {
+				start.JobContext.GitBase.BaseRepo = "example.test/other"
+			}
+			// Submit the old wire format directly. The current starter adds the binding marker.
+			data := jobdb.NewTaskDataOrPanic(start, jobdb.NewArtifactFromBytes("build"+starter.RecipeArtifactSuffix, []byte(body)))
+			require.NotContains(t, string(data.GetDataOrPanic()), "hook_binding_version")
+			job := jobdb.SubmitJob{TenantId: "hooks", Cell: "test", CellRepo: repo, JobType: "recipe", Data: data}
+			require.NoError(t, jobdbschema.Register(ctx, rt, "hooks"))
+			require.NoError(t, jobdbschema.SetSubmitJobSchema(&job))
+			handle, err := rt.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: job})
+			require.NoError(t, err)
+			if scenario == "resume-pending-pin" {
+				first, err := runGitLifecycle(t, pendingHookRuntime{rt}, handle.JobKey)
+				require.NoError(t, err)
+				require.Equal(t, jobworkflow.JobRunSuspended, first.Status, "%v", first.JobError)
+			}
+			outcome, err := runGitLifecycle(t, rt, handle.JobKey)
+			require.NoError(t, err)
+			if scenario == "foreign-policy" {
+				require.NotNil(t, outcome.JobError)
+				require.Contains(t, outcome.JobError.Error(), "policy repository differs")
+				return
+			}
+			require.Equal(t, "owner", gitLifecycleOutput(t, outcome)["repository"])
+		})
+	}
+}
 
 func TestHookBindingManagedRoot(t *testing.T) {
 	for _, mode := range []string{"legacy", "execution"} {

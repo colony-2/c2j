@@ -172,7 +172,7 @@ func checkHookSource(result hookResolution, owner hookOwner, req workerops.Activ
 	if text, ok := req.Input["source_hooks"].(string); ok {
 		mode = recipe.HookSource(text)
 	}
-	if req.Input["phase"] == "pin" || req.Input["owner_binding"] != nil {
+	if req.Input["phase"] == "pin" || result.Provenance != nil || req.Input["owner_binding"] != nil {
 		var expected string
 		switch mode {
 		case "", recipe.HooksFromCurrent:
@@ -199,14 +199,12 @@ func checkHookSource(result hookResolution, owner hookOwner, req workerops.Activ
 }
 
 func requireLiveHookBinding(saved *hookOwner, lease jobdb.JobHandle) (hookOwner, error) {
-	if saved == nil {
-		return hookOwner{}, fmt.Errorf("unfinished cell hook predates owner binding; submit a fresh recipe job")
-	}
 	owner, err := owningHookRepository(lease)
 	if err != nil {
 		return hookOwner{}, err
 	}
-	if *saved != owner {
+	// Older task inputs omit the binding. The lease records ownership for both formats.
+	if saved != nil && *saved != owner {
 		return hookOwner{}, fmt.Errorf("cell hook binding differs from recorded lease ownership")
 	}
 	return owner, nil

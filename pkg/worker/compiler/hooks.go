@@ -92,7 +92,8 @@ func (hookPolicyWorker) RunTask(ctx context.Context, tc jobworkflow.TaskContext,
 	if err != nil {
 		return nil, err
 	}
-	if req.Repository != owner.Repository {
+	// Legacy commands retain the original repository spelling for replay.
+	if req.Repository != owner.Repository && (req.Owner != nil || !owner.owns(req.Repository)) {
 		return nil, fmt.Errorf("cell hook policy repository differs from recorded lease ownership")
 	}
 	id, err := hookpolicy.Identity(owner.Repository)

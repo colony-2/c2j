@@ -127,17 +127,17 @@ unpushed changes. If no owner workspace is in scope, a managed submission must
 carry a recorded owner repository and ref or commit in `hook_owner_base`.
 Loading pins this source without forwarding the caller's workspace snapshot.
 Nested `cell://` hooks follow the same rules. Selecting a different execution
-workspace does not load that repository's hook or apply its policy. A missing
-owner binding is an error, not `if_missing` and not a tenant-only policy lookup.
+workspace does not load that repository's hook or apply its policy.
 
-Completed hook decisions replay from their stored evidence when it proves the
-owner source. Older jobs that still need to run an unversioned hook policy,
-pin, or load task must be submitted again; the worker does not authorize fresh
-hook work using the old binding contract.
+For submissions that omit `hook_binding_version`, workers use the tenant, cell
+ID, and repository recorded on the job lease to validate hook policy lookups
+and source resolution. This applies to fresh submissions from older clients
+and to pending hook tasks after a worker upgrade. Missing ownership or a
+conflicting binding fails the hook. Completed hook decisions replay from their
+stored evidence when it proves the owner source.
 
-For a rolling deployment, drain or hold unfinished older hook work. Roll out
-the updated job schema and workers before updating remote submitters that write
-the new binding marker.
+Roll out the updated job schema and workers before updating remote submitters
+that write the new binding marker.
 
 Inside the body, `context.git.*` and `context.workspace.cell` describe the selected
 workspace; `context.workflow.cell` retains the owning job's identity. Include
