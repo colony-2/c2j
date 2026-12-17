@@ -2,6 +2,7 @@ package gitstate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/colony-2/c2j/internal/workerscratch"
 	"github.com/colony-2/c2j/pkg/git/common"
 	"github.com/colony-2/c2j/pkg/git/gitcommit"
 	"github.com/colony-2/c2j/pkg/git/internal/transportclone"
@@ -20,6 +22,7 @@ const ThinPackArtifactName = "__git_state_thin_pack__"
 // Controller orchestrates cloning, restoring, and persisting git state per activity invocation.
 type Controller struct {
 	adapters map[string]StorageAdapter
+	bases    *baseManager
 }
 
 // NewController constructs a Controller with the supplied adapters. If nil, a default file adapter is used.
@@ -36,7 +39,7 @@ func NewController(adapters map[string]StorageAdapter) *Controller {
 }
 
 // PrepareWorkspace ensures the worktree exists.
-func (c *Controller) prepareWorkspace(ctx context.Context, task *GitTaskContext) error {
+func (c *Controller) prepareWorkspace(ctx context.Context, task *GitTaskContext, thinPack ...bool) error {
 	if task == nil || task.GlobalGitTaskContext == nil {
 		return fmt.Errorf("git workspace requires task context")
 	}
@@ -50,7 +53,7 @@ func (c *Controller) prepareWorkspace(ctx context.Context, task *GitTaskContext)
 		return fmt.Errorf("git workspace requires base ref")
 	}
 
-	if err := c.cloneIfNeeded(ctx, task); err != nil {
+	if err := c.cloneIfNeeded(ctx, task, len(thinPack) != 0 && thinPack[0]); err != nil {
 		return err
 	}
 
@@ -60,16 +63,21 @@ func (c *Controller) prepareWorkspace(ctx context.Context, task *GitTaskContext)
 		}
 	}
 
-	return common.EnsureGitIdentityWithFallback(ctx, task.GetWorktreePath(), task.GetGitAuthor())
+	return common.EnsureGitIdentityWithFallback(task.BaseContext(ctx), task.GetWorktreePath(), task.GetGitAuthor())
 }
 
 // Restore prepares the workspace and ensures the recorded base is available for persistence.
 // It replays thin packs when the target persist hash differs from the workspace state.
 func (c *Controller) Restore(ctx context.Context, task *GitTaskContext, thinPack jobdb.Artifact) error {
-	err := c.prepareWorkspace(ctx, task)
+	return c.restore(ctx, task, thinPack, "")
+}
+
+func (c *Controller) restore(attemptCtx context.Context, task *GitTaskContext, thinPack jobdb.Artifact, exactRoot string) error {
+	err := c.prepareWorkspace(attemptCtx, task, thinPack != nil)
 	if err != nil {
 		return err
 	}
+	ctx := task.BaseContext(attemptCtx)
 
 	if task.GetWorktreePath() == "" {
 		return fmt.Errorf("git workspace requires worktree path")
@@ -89,7 +97,7 @@ func (c *Controller) Restore(ctx context.Context, task *GitTaskContext, thinPack
 		if thinPack == nil {
 			return fmt.Errorf("snapshot artifact required to restore empty-base workspace")
 		}
-		dir, err := os.MkdirTemp("", "empty-base-restore-*")
+		dir, err := os.MkdirTemp(workerscratch.TempDir(ctx), "empty-base-restore-*")
 		if err != nil {
 			return err
 		}
@@ -129,11 +137,13 @@ func (c *Controller) Restore(ctx context.Context, task *GitTaskContext, thinPack
 
 	// Ref-first path: follow the ref tip and update resolved hash without thin packs.
 	if targetHash == "" && targetRef != "" {
-		hash, err := checkoutAndTrackRef(ctx, task.GetWorktreePath(), targetRef)
-		if err != nil {
-			return err
+		if task.base == nil {
+			hash, err := checkoutAndTrackRef(ctx, task.GetWorktreePath(), targetRef)
+			if err != nil {
+				return err
+			}
+			task.ResolvedBaseHash = hash
 		}
-		task.ResolvedBaseHash = hash
 		task.ParentHash = ""
 		task.PersistHash = ""
 		return c.ensureCleanAfterRestore(ctx, task)
@@ -146,7 +156,10 @@ func (c *Controller) Restore(ctx context.Context, task *GitTaskContext, thinPack
 	if err != nil {
 		return fmt.Errorf("determine current commit: %w", err)
 	}
-	rootHash := restoreRootHash(task, targetHash)
+	rootHash := exactRoot
+	if rootHash == "" {
+		rootHash = restoreRootHash(task, targetHash)
+	}
 	if rootHash == "" {
 		return fmt.Errorf("git workspace requires resolved base hash for restore")
 	}
@@ -158,7 +171,11 @@ func (c *Controller) Restore(ctx context.Context, task *GitTaskContext, thinPack
 	// A shallow checkout can contain the candidate without its recorded base.
 	// Retrieve only a missing base, including when no thin pack needs replaying.
 	if !common.CommitExists(ctx, task.GetWorktreePath(), rootHash) {
-		if _, err := common.ExecuteGitCommand(ctx, task.GetWorktreePath(), "fetch", "origin", rootHash); err != nil {
+		if task.base != nil {
+			if err := task.PinBase(ctx, rootHash); err != nil {
+				return err
+			}
+		} else if _, err := common.ExecuteGitCommand(ctx, task.GetWorktreePath(), "fetch", "origin", rootHash); err != nil {
 			return fmt.Errorf("fetch snapshot base %s from origin: %w", rootHash, err)
 		}
 		if !common.CommitExists(ctx, task.GetWorktreePath(), rootHash) {
@@ -171,7 +188,7 @@ func (c *Controller) Restore(ctx context.Context, task *GitTaskContext, thinPack
 	}
 
 	// Create temp directory for this restore operation
-	thinPackDir, err := os.MkdirTemp("", "thin-pack-restore-*")
+	thinPackDir, err := os.MkdirTemp(workerscratch.TempDir(ctx), "thin-pack-restore-*")
 	if err != nil {
 		return fmt.Errorf("create temp dir: %w", err)
 	}
@@ -200,12 +217,36 @@ func (c *Controller) Restore(ctx context.Context, task *GitTaskContext, thinPack
 	if _, err := gitcommit.RestoreCommit(ctx, restoreInput); err != nil {
 		return fmt.Errorf("restore git state: %w", err)
 	}
+	if task.base != nil {
+		if _, err := common.ExecuteGitCommand(ctx, task.WorktreePath, "rev-list", "--quiet", "HEAD", "^"+rootHash); err != nil {
+			if cause := context.Cause(ctx); cause != nil {
+				return cause
+			}
+			if restoreErr := c.restorePrivateSnapshot(attemptCtx, task, thinPackPath, rootHash); restoreErr != nil {
+				return errors.Join(fmt.Errorf("verify cached snapshot ancestry: %w", err), restoreErr)
+			}
+			return nil
+		}
+	}
 
 	if err := c.ensureCleanAfterRestore(ctx, task); err != nil {
 		return err
 	}
 	task.ResolvedBaseHash = rootHash
 	return nil
+}
+
+func (c *Controller) restorePrivateSnapshot(ctx context.Context, task *GitTaskContext, packPath, exactRoot string) error {
+	artifact, err := jobdb.NewArtifactFromFileNoCleanup(ThinPackArtifactName, packPath)
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(task.WorktreePath); err != nil {
+		return fmt.Errorf("discard incomplete cached checkout: %w", err)
+	}
+	task.ReleaseBase(ctx, true)
+	private := &Controller{adapters: c.adapters}
+	return private.restore(ctx, task, artifact, exactRoot)
 }
 
 // Persist captures repository changes, writes thin packs, and returns the commit output and a thin pack artifact (or nil if no changes).
@@ -216,7 +257,7 @@ func (c *Controller) Persist(ctx context.Context, task *GitTaskContext) (*gitcom
 	}
 
 	// Create temp directory for thin pack persist operation
-	thinPackDir, err := os.MkdirTemp("", "thin-pack-persist-*")
+	thinPackDir, err := os.MkdirTemp(workerscratch.TempDir(ctx), "thin-pack-persist-*")
 	if err != nil {
 		return nil, nil, fmt.Errorf("create temp dir: %w", err)
 	}
@@ -306,7 +347,7 @@ func (c *Controller) PersistWithDiffs(ctx context.Context, task *GitTaskContext)
 	}
 
 	// Create temp directory for thin pack and diff persist operation
-	persistDir, err := os.MkdirTemp("", "persist-with-diffs-*")
+	persistDir, err := os.MkdirTemp(workerscratch.TempDir(ctx), "persist-with-diffs-*")
 	if err != nil {
 		return nil, nil, fmt.Errorf("create temp dir: %w", err)
 	}
@@ -573,7 +614,7 @@ func persistAuthor(task *GitTaskContext) string {
 	return "" // Git configuration, then the common bot fallback, supplies identity.
 }
 
-func (c *Controller) cloneIfNeeded(ctx context.Context, task *GitTaskContext) error {
+func (c *Controller) cloneIfNeeded(ctx context.Context, task *GitTaskContext, thinPack bool) error {
 	if dirExists(filepath.Join(task.GetWorktreePath(), ".git")) {
 		return nil
 	}
@@ -617,6 +658,11 @@ func (c *Controller) cloneIfNeeded(ctx context.Context, task *GitTaskContext) er
 	}
 	if task.ParentHash != "" && task.ParentHash == task.PersistHash {
 		cloneRef = task.ParentHash
+	}
+	if c.bases != nil {
+		if managed, err := c.bases.checkout(ctx, task, source, cloneRef, thinPack); managed || err != nil {
+			return err
+		}
 	}
 	if err := transportclone.Clone(ctx, source, task.GetWorktreePath(), cloneRef, transportclone.RetainHistory); err != nil {
 		return fmt.Errorf("clone workspace: %w", err)

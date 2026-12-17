@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/colony-2/c2j/internal/workerscratch"
 	"github.com/colony-2/c2j/pkg/cellref"
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/git/common"
@@ -191,7 +192,8 @@ type hookDecision struct {
 	Scope     string            `json:"scope"`
 }
 type hookResolveWorker struct {
-	control workflowctl.WorkflowControl
+	control    workflowctl.WorkflowControl
+	controller *gitstate.Controller
 }
 
 func (hookResolveWorker) Name() string { return hookResolveTaskType }
@@ -251,12 +253,19 @@ func (w hookResolveWorker) resolveHook(ctx context.Context, tc jobworkflow.TaskC
 		return nil, err
 	}
 	metricsruntime.Execution(ctx)
-	dir, err := os.MkdirTemp("", "c2j-hook-*")
+	scratch, err := workerscratch.New("attempt")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
-	g := gitstate.GitTaskContext{GlobalGitTaskContext: &req.GitTaskContext, WorktreePath: filepath.Join(dir, "repo")}
+	ctx = gitstate.WithBaseScope(scratch.Context(ctx), tc.JobKey)
+	g := gitstate.GitTaskContext{GlobalGitTaskContext: &req.GitTaskContext, WorktreePath: filepath.Join(scratch.Path, "repo")}
+	defer func() {
+		cleanupErr := scratch.Close()
+		if cleanupErr != nil && tc.Logger != nil {
+			tc.Logger.Warn("Could not clean hook scratch", "error", cleanupErr)
+		}
+		g.ReleaseBase(ctx, cleanupErr == nil)
+	}()
 	arts, err := data.GetArtifacts()
 	if err != nil {
 		return nil, err
@@ -284,7 +293,15 @@ func (w hookResolveWorker) resolveHook(ctx context.Context, tc jobworkflow.TaskC
 	if req.RestoreArtifact != nil && pack == nil {
 		return nil, fmt.Errorf("hook workspace restore artifact missing")
 	}
-	if err = gitstate.NewController(nil).Restore(ctx, &g, pack); err != nil {
+	controller := w.controller
+	if controller == nil {
+		controller = gitstate.NewController(nil)
+	}
+	if err = controller.Restore(ctx, &g, pack); err != nil {
+		return nil, err
+	}
+	ctx = g.BaseContext(ctx)
+	if err := g.PinBase(ctx, g.ResolvedBaseHash); err != nil {
 		return nil, err
 	}
 	head, err := common.GetCommitHash(ctx, g.WorktreePath, "HEAD")

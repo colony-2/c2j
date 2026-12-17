@@ -56,6 +56,10 @@ Selecting the current cell explicitly also creates a fresh workspace. Nesting ce
 
 Workspaces are logical, durable state. Every task can run in a different temporary checkout on a different worker. Changes are carried by the existing Git snapshots and thin packs. `const: true` retains its existing meaning: task changes do not advance the snapshot.
 
+Compatible tasks for the same job on one worker reuse downloaded Git history, but each attempt still gets fresh checked-out files, an index, refs, hooks, and local Git configuration. If the origin can only supply shallow history for a checkout, the worker uses a private clone instead of adding incomplete history to the shared base. The worker removes drained attempt directories and keeps staged output files only until JobDB takes them. This does not limit durable artifact storage. The Git cache is local to the worker: a replacement still needs the recorded source commit and any saved snapshot, not just the current branch tip.
+
+Idle pruning retains selected tips and saved workspace dependencies, not every ref advertised by the origin. Remote-tracking branches and tags remain available to Git commands without a manual fetch. If their objects are no longer cached, the worker fetches them into the private checkout and removes them with the attempt. This can add a transfer and temporary disk use for each attempt that needs to materialize pruned refs. If a saved snapshot still needs published ancestry that is not in the checkout, the worker retries the restore in a private clone at the same recorded base.
+
 ## Select a cell dynamically
 
 Selectors are evaluated in the incoming context before entering the workspace. They can use visible inputs, earlier outputs, inherited vars, and transition data. Node-local vars and op defaults resolve after entry and see the selected workspace. Composite input bindings retain caller-side evaluation.

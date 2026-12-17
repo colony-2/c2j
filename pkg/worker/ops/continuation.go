@@ -304,24 +304,17 @@ func captureContinuation(ctx context.Context, controller workspaceController, gi
 	if !validCheckout(checkout, invocation.GitTaskContext) {
 		return errors.New("extension EAGAIN checkout cannot be restored exactly")
 	}
+	if err := git.PinBase(ctx, checkout.BaseCommit); err != nil {
+		return err
+	}
 	saved.checkout, saved.request = checkout, request
 	return nil
 }
 
 func copyContinuationPack(ctx context.Context, pack jobdb.Artifact) (jobdb.Artifact, error) {
-	file, err := os.CreateTemp("", "c2j-eagain-*.pack")
-	if err != nil {
-		return nil, err
-	}
-	if err := errors.Join(pack.WriteTo(ctx, file), file.Close()); err != nil {
-		_ = os.Remove(file.Name())
-		return nil, err
-	}
-	artifact, err := jobdb.NewArtifactFromFile(thinPackSentinel, file.Name())
-	if err != nil {
-		_ = os.Remove(file.Name())
-	}
-	return artifact, err
+	return spoolArtifact(thinPackSentinel, func(writer io.Writer) error {
+		return pack.WriteTo(ctx, writer)
+	})
 }
 
 func scopeID(git gitstate.GlobalGitTaskContext) string {
@@ -383,18 +376,14 @@ func validContinuationPath(name string, outbox bool) bool {
 }
 
 func snapshotContinuationFiles(ctx context.Context, root, name string, outbox bool) (jobdb.Artifact, error) {
-	file, err := os.CreateTemp("", "c2j-eagain-*.tar")
-	if err != nil {
-		return nil, err
-	}
-	keep := false
-	defer func() {
-		if !keep {
-			_ = os.Remove(file.Name())
-		}
-	}()
+	return spoolArtifact(name, func(file io.Writer) error {
+		return writeContinuationArchive(ctx, file, root, outbox)
+	})
+}
+
+func writeContinuationArchive(ctx context.Context, file io.Writer, root string, outbox bool) error {
 	writer := tar.NewWriter(file)
-	err = filepath.WalkDir(root, func(filename string, entry fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(root, func(filename string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -433,12 +422,7 @@ func snapshotContinuationFiles(ctx context.Context, root, name string, outbox bo
 		_, err = io.Copy(writer, source)
 		return errors.Join(err, source.Close())
 	})
-	if err := errors.Join(err, writer.Close(), file.Close()); err != nil {
-		return nil, err
-	}
-	artifact, err := jobdb.NewArtifactFromFile(name, file.Name())
-	keep = err == nil
-	return artifact, err
+	return errors.Join(err, writer.Close())
 }
 
 func restoreContinuationFiles(ctx context.Context, artifact jobdb.Artifact, root string) error {

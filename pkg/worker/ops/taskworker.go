@@ -357,6 +357,11 @@ func (t *taskWorker) RunTask(local context.Context, ctx jobworkflow.TaskContext,
 		prepared = true
 		return bodyCtx, nil
 	})
+	defer func() {
+		if result == nil {
+			cleanupOutputArtifacts(logger, outArt)
+		}
+	}()
 	if err == nil && air.capture != nil && air.capture.timed != nil && timedLaunch != nil {
 		if stop := context.Cause(opCtx); stop != nil {
 			return nil, stop

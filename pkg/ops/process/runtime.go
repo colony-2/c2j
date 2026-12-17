@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/colony-2/c2j/internal/resourceretry"
+	"github.com/colony-2/c2j/internal/workerscratch"
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/gitprofile"
 	"github.com/colony-2/c2j/pkg/shellcmd"
@@ -183,12 +184,14 @@ func executeOnHost(ctx context.Context, req RunRequest, workingDir string) ([]by
 		req.Capture.LaunchAttempted = true
 	}
 	started := time.Now()
-	if err := startProcess(ctx, cmd); err != nil {
+	finishScratch, err := workerscratch.Start(ctx, cmd, func() error { return startProcess(ctx, cmd) })
+	if err != nil {
 		if req.ResourceRetry && ctx.Err() == nil && resourceretry.CreationFailure(err) {
 			return finish(resourceretry.Restart("local_spawn", "launch"))
 		}
 		return finish(err)
 	}
+	defer finishScratch()
 	if req.OnStart != nil {
 		req.OnStart(started)
 	}

@@ -3,7 +3,6 @@ package ops
 import (
 	"context"
 	"fmt"
-	"os"
 	"reflect"
 
 	"github.com/colony-2/c2j/internal/extensioneagain"
@@ -128,7 +127,7 @@ func NewActivityRegistry() (*ActivityRegistry, error) {
 	a := &ActivityRegistry{
 		activities:    make(map[string]ActivityRegistration),
 		generator:     NewDefaultSchemaGenerator(),
-		gitController: gitstate.NewController(nil),
+		gitController: gitstate.NewManagedController(),
 		deps:          ops.NewServiceDepsBuilder().Build(),
 	}
 	opsList := ops.List()
@@ -150,6 +149,14 @@ func (r *ActivityRegistry) Dependencies() ops.ServiceDependencies2 {
 	return r.deps
 }
 
+func (r *ActivityRegistry) WorkspaceController() *gitstate.Controller { return r.gitController }
+
+func (r *ActivityRegistry) Close() {
+	if r != nil && r.gitController != nil {
+		r.gitController.Close()
+	}
+}
+
 func (r *ActivityRegistry) GetTaskWorkers(deps ops.ServiceDependencies2) []jobworkflow.TaskWorker {
 	workers := make([]jobworkflow.TaskWorker, 0, len(r.activities))
 	for name, registration := range r.activities {
@@ -158,7 +165,7 @@ func (r *ActivityRegistry) GetTaskWorkers(deps ops.ServiceDependencies2) []jobwo
 		}
 		controller := r.gitController
 		if controller == nil {
-			gitstate.NewController(nil)
+			controller = gitstate.NewController(nil)
 		}
 		doer := &opExecutor{deps: deps, reg: registration, controller: controller}
 		workers = append(workers, &taskWorker{name: name, reg: registration, doer: doer})
@@ -279,16 +286,6 @@ func (r *ActivityRegistry) GetAll() map[string]ActivityRegistration {
 // This is used by the schema manager to update schemas after generation
 func (r *ActivityRegistry) UpdateRegistration(activityType string, registration ActivityRegistration) {
 	r.activities[activityType] = registration
-}
-
-// createWorkDir creates a temporary directory for git worktree
-func createWorkDir() (string, error) {
-	return os.MkdirTemp("", "recipe-worktree-*")
-}
-
-// removeWorkDir removes the temporary worktree directory
-func removeWorkDir(path string) {
-	_ = os.RemoveAll(path)
 }
 
 // ExternalOutput carries unchanged context from an external task's input snapshot.

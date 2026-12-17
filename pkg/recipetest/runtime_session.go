@@ -21,10 +21,11 @@ import (
 )
 
 type workerSession struct {
-	engine jobworkflow.Engine
-	cancel context.CancelFunc
-	done   chan struct{}
-	tasks  taskDrain
+	engine   jobworkflow.Engine
+	registry *workerops.ActivityRegistry
+	cancel   context.CancelFunc
+	done     chan struct{}
+	tasks    taskDrain
 }
 
 // taskDrain joins task callbacks that JobDB may detach when a lease is canceled.
@@ -122,7 +123,7 @@ func (f *runtimeFixture) buildSession(rt caseRuntime, tenant string, collector *
 		collector.opener = rt
 		executor = observationExecutor{collector: collector}
 	}
-	session := &workerSession{engine: engine}
+	session := &workerSession{engine: engine, registry: registry}
 	workers, err := compiler.NewRecipeWorkerWithOptions(deps, registry, compiler.RecipeJobWorkerOptions{
 		Executor:           executor,
 		RootSourceResolver: compiler.NewRecipeSourceResolver(compiler.RecipeSourceResolverOptions{}),
@@ -147,6 +148,7 @@ func (f *runtimeFixture) buildSession(rt caseRuntime, tenant string, collector *
 		err = engine.RegisterWorkers(workers)
 	}
 	if err != nil {
+		registry.Close()
 		return nil, err
 	}
 	return session, nil
@@ -206,6 +208,7 @@ func (f *runtimeFixture) stopSession(ctx context.Context, s *workerSession) erro
 	case <-ctx.Done():
 		return fmt.Errorf("worker drain waiting for task callbacks: %w", ctx.Err())
 	}
+	s.registry.Close()
 	s.cancel = nil
 	if f.scenario != nil {
 		f.mu.Lock()

@@ -97,7 +97,7 @@ func NewRecipeWorkerWithOptions(dependencies ops.ServiceDependencies2, activityR
 	if resolutionWorker := newRootSourceResolutionTaskWorker(opts.RootSourceResolver); resolutionWorker != nil {
 		taskWorkers = append(taskWorkers, resolutionWorker)
 	}
-	taskWorkers = append(taskWorkers, newWithinRecipeResolutionTaskWorker(), NewWorkspaceResolutionTaskWorker(), cellContextWorker{}, hookPolicyWorker{}, hookResolveWorker{control: dependencies.WorkflowControl()})
+	taskWorkers = append(taskWorkers, newWithinRecipeResolutionTaskWorker(), NewWorkspaceResolutionTaskWorker(), cellContextWorker{}, hookPolicyWorker{}, hookResolveWorker{control: dependencies.WorkflowControl(), controller: activityRegistry.WorkspaceController()})
 	taskWorkers = append(taskWorkers, lateSelectWorker{}, lateCaptureWorker{resolver: opts.RootSourceResolver}, extensionEagainWaitWorker{})
 	taskWorkers = append(taskWorkers, parallelWorker{name: parallelPinTask}, parallelWorker{name: parallelLaunchTask}, parallelWorker{name: parallelCollectTask, control: dependencies.WorkflowControl()})
 	for i, worker := range taskWorkers {

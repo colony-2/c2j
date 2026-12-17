@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,25 +46,27 @@ type Response struct {
 }
 
 type Scope struct {
-	catalog      executioncatalog.Policy
-	ctx          context.Context
-	cancel       context.CancelFunc
-	dir          string
-	namespace    string
-	server       *http.Server
-	mu           sync.Mutex
-	active       bool
-	cleared      bool
-	generation   uint64
-	name         string
-	profile      Profile
-	snapshot     jobdb.ConfigurationSnapshot
-	resolve      Resolver
-	selection    Selection
-	additional   map[string]bool
-	redactor     *secrets.Redactor
-	ownsRedactor bool
-	once         sync.Once
+	catalog       executioncatalog.Policy
+	ctx           context.Context
+	cancel        context.CancelFunc
+	dir           string
+	namespace     string
+	server        *http.Server
+	mu            sync.Mutex
+	active        bool
+	cleared       bool
+	generation    uint64
+	name          string
+	profile       Profile
+	snapshot      jobdb.ConfigurationSnapshot
+	resolve       Resolver
+	selection     Selection
+	additional    map[string]bool
+	credentials   map[string][32]byte
+	workspaceAuth *workspaceAuth
+	redactor      *secrets.Redactor
+	ownsRedactor  bool
+	once          sync.Once
 }
 
 func NewScope(ctx context.Context, selection Selection, snapshot jobdb.ConfigurationSnapshot, resolve Resolver, executable string, namespace ...string) (*Scope, error) {
@@ -158,6 +161,7 @@ func (s *Scope) setActive(active bool) error {
 		return err
 	}
 	s.active = active
+	s.credentials = nil
 	s.generation++
 	return nil
 }
@@ -252,6 +256,79 @@ func CacheNamespace(ctx context.Context) string {
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte(s.namespace+"\x00"), raw...)))
 }
 
+func WorkspaceCacheSupported(ctx context.Context, route string) bool {
+	parsed, err := url.Parse(route)
+	return err == nil && parsed.User == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && FromContext(ctx) != nil
+}
+
+type workspaceAuth struct {
+	url  string
+	hash [32]byte
+}
+
+func BindWorkspaceCacheAuth(ctx context.Context, route string, local bool, admitted string) (func(), bool) {
+	if current, ok := WorkspaceCacheAdmission(ctx, route, local); !ok || current != admitted {
+		return nil, false
+	}
+	if local {
+		return func() {}, true
+	}
+	scope := FromContext(ctx)
+	parsed, err := url.Parse(route)
+	if err != nil || scope == nil {
+		return nil, false
+	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	if scope.workspaceAuth != nil {
+		return nil, false
+	}
+	guard := &workspaceAuth{}
+	if scope.active {
+		if entry, err := scope.profile.Match(parsed.Scheme, parsed.Host, strings.TrimPrefix(parsed.Path, "/"), ""); err == nil {
+			guard.url = entry.URL
+			guard.hash = scope.credentials[entry.URL]
+		}
+	}
+	scope.workspaceAuth = guard
+	return func() {
+		scope.mu.Lock()
+		if scope.workspaceAuth == guard {
+			scope.workspaceAuth = nil
+		}
+		scope.mu.Unlock()
+	}, true
+}
+
+func WorkspaceCacheAdmission(ctx context.Context, route string, local bool) (string, bool) {
+	namespace := CacheNamespace(ctx)
+	if local {
+		return namespace, true
+	}
+	scope := FromContext(ctx)
+	if scope == nil {
+		return "", false
+	}
+	parsed, err := url.Parse(route)
+	if err != nil {
+		return "", false
+	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	if scope.ctx.Err() != nil {
+		return "", false
+	}
+	if !scope.active {
+		return namespace, true
+	}
+	entry, err := scope.profile.Match(parsed.Scheme, parsed.Host, strings.TrimPrefix(parsed.Path, "/"), "")
+	if err != nil {
+		return namespace, true // Admitted anonymously by ls-remote.
+	}
+	identity, authenticated := scope.credentials[entry.URL]
+	return fmt.Sprintf("%s:%x", namespace, identity), authenticated
+}
+
 func (s *Scope) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodPost || r.URL.Path != "/resolve" {
@@ -302,6 +379,7 @@ func (s *Scope) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	res := Response{}
+	var credentialURL string
 	switch req.Operation {
 	case "execution_bases":
 		view, err := s.catalog.Discover(ctx)
@@ -327,6 +405,7 @@ func (s *Scope) serve(w http.ResponseWriter, r *http.Request) {
 			} else {
 				name = e.SecretRef
 				res.Username = e.Username
+				credentialURL = e.URL
 			}
 		}
 		allowed := false
@@ -361,6 +440,17 @@ func (s *Scope) serve(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	if s.ctx.Err() != nil || ctx.Err() != nil || generation != s.generation {
 		res = Response{Error: "execution access ended"}
+	}
+	if credentialURL != "" && res.Secret != nil {
+		fingerprint := sha256.Sum256([]byte(res.Username + "\x00" + res.Secret.ProviderID + "\x00" + res.Secret.Version + "\x00" + res.Secret.Value))
+		if bound := s.workspaceAuth; bound != nil && (bound.url != credentialURL || bound.hash != fingerprint) {
+			res = Response{Error: "Git authorization changed during workspace preparation"}
+		} else {
+			if s.credentials == nil {
+				s.credentials = make(map[string][32]byte)
+			}
+			s.credentials[credentialURL] = fingerprint
+		}
 	}
 	_ = json.NewEncoder(w).Encode(res)
 }

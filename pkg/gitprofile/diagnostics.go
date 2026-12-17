@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"sync"
 
+	"github.com/colony-2/c2j/internal/workerscratch"
 	"github.com/colony-2/c2j/pkg/secrets"
 )
 
@@ -101,7 +102,7 @@ func (b *stderrBuffer) String() string {
 func Run(ctx context.Context, cmd *exec.Cmd) error {
 	log, _ := ctx.Value(stderrLogKey{}).(*StderrLog)
 	if log == nil {
-		return cmd.Run()
+		return workerscratch.Run(ctx, cmd)
 	}
 	var stderr stderrBuffer
 	original := cmd.Stderr
@@ -109,7 +110,7 @@ func Run(ctx context.Context, cmd *exec.Cmd) error {
 	if original != nil {
 		cmd.Stderr = io.MultiWriter(original, &stderr)
 	}
-	err := cmd.Run()
+	err := workerscratch.Run(ctx, cmd)
 	cmd.Stderr = original
 	log.record(cmd, &stderr, err)
 	// Match exec.Cmd.Output's useful ExitError.Stderr when we capture it.
@@ -125,7 +126,7 @@ func Output(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
 	if cmd.Stdout != nil {
 		return nil, errors.New("exec: Stdout already set")
 	}
-	if _, ok := ctx.Value(stderrLogKey{}).(*StderrLog); !ok {
+	if _, ok := ctx.Value(stderrLogKey{}).(*StderrLog); !ok && !workerscratch.Managed(ctx) {
 		return cmd.Output()
 	}
 	var stdout bytes.Buffer
@@ -147,7 +148,7 @@ func (b *combinedBuffer) Write(p []byte) (int, error) {
 
 // CombinedOutput preserves callers' combined output while logging only stderr.
 func CombinedOutput(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
-	if _, ok := ctx.Value(stderrLogKey{}).(*StderrLog); !ok {
+	if _, ok := ctx.Value(stderrLogKey{}).(*StderrLog); !ok && !workerscratch.Managed(ctx) {
 		return cmd.CombinedOutput()
 	}
 	if cmd.Stdout != nil {

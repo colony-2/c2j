@@ -27,6 +27,7 @@ import (
 	"github.com/colony-2/c2j/internal/joblabelscope"
 	"github.com/colony-2/c2j/internal/preparedtest"
 	"github.com/colony-2/c2j/internal/resourceretry"
+	"github.com/colony-2/c2j/internal/workerscratch"
 	recipeartifacts "github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/childbroker"
 	"github.com/colony-2/c2j/pkg/contextual"
@@ -242,20 +243,54 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 	finishWorkspace := metricsruntime.Component(ctx, "workspace", "none")
 	defer func() { finishWorkspace(err, false) }()
 	// Create temporary worktree directory for this invocation
-	workDir, err := createWorkDir()
+	scratch, err := workerscratch.New("attempt")
 	if err != nil {
 		return zero, nil, fmt.Errorf("create temp worktree: %w", err)
 	}
+	workDir := scratch.Path
 	worktreePath := filepath.Join(workDir, "worktree")
+	ctx = scratch.Context(ctx)
+	if jobTool != nil {
+		ctx = gitstate.WithBaseScope(ctx, jobTool.GetJobKey())
+	}
+	var fullContext *gitstate.GitTaskContext
+	var thinPackArtifact jobdb.Artifact
 	defer func() {
-		if extensionwait.IsDiscard(err) {
-			output, outputArtifacts = zero, nil
-			remove := t.removeWaitDir
-			if remove == nil {
-				remove = os.RemoveAll
+		cleanup := func() error {
+			err := scratch.Close()
+			if fullContext != nil {
+				fullContext.ReleaseBase(ctx, err == nil)
 			}
-			err = extensionwait.Cleaned(err, remove(workDir))
+			if err != nil {
+				logger.Warn("Could not clean task scratch", "error", err)
+			}
+			return err
 		}
+		if extensionwait.IsDiscard(err) {
+			cleanupOutputArtifacts(logger, outputArtifacts)
+			output, outputArtifacts = zero, nil
+			if t.removeWaitDir != nil {
+				err = extensionwait.Cleaned(err, t.removeWaitDir(workDir))
+			}
+			err = extensionwait.Cleaned(err, cleanup())
+			return
+		}
+		if resourceretry.Is(err) || execution.IsRequired(err) || jobworkflow.IsExecutionSuspended(err) {
+			cleanupOutputArtifacts(logger, outputArtifacts)
+			outputArtifacts = nil
+			_ = cleanup()
+			return
+		}
+		var sealErr error
+		outputArtifacts, sealErr = sealOutputArtifacts(context.WithoutCancel(ctx), logger, outputArtifacts, thinPackArtifact)
+		if sealErr != nil {
+			err = errors.Join(err, secrets.FromContext(ctx).Error(sealErr))
+		}
+		if req.capture != nil && req.capture.request.Valid() {
+			_ = cleanup()
+			return
+		}
+		dispatchtest.Cleanup(ctx, func() { _ = cleanup() })
 	}()
 
 	defer func() {
@@ -314,22 +349,6 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 		contextual.OpArtifactOutboxSentinel: outbox,
 	}
 
-	defer func() {
-		if req.capture != nil && req.capture.request.Valid() {
-			err = errors.Join(err, os.RemoveAll(workDir))
-			return
-		}
-		if resourceretry.Is(err) {
-			// A restart never reuses a partially expanded workspace. Cleanup must
-			// finish before the outer worker can request durable rescheduling.
-			if cleanupErr := os.RemoveAll(workDir); cleanupErr != nil {
-				err = errors.Join(err, fmt.Errorf("remove resource-retry workspace: %w", cleanupErr))
-			}
-			return
-		}
-		dispatchtest.Cleanup(ctx, func() { removeWorkDir(worktreePath) })
-	}()
-
 	incomingGitContext := req.GitTaskContext
 	if resume := req.Continuation; resume != nil {
 		if !resume.valid(req.GitTaskContext, jobTool.GetJobKey().JobId) {
@@ -345,7 +364,7 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 	}
 
 	// Build full GitTaskContext for controller from global context + local worktree path
-	fullContext := &gitstate.GitTaskContext{
+	fullContext = &gitstate.GitTaskContext{
 		GlobalGitTaskContext: &req.GitTaskContext,
 		WorktreePath:         worktreePath,
 	}
@@ -444,8 +463,6 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 			outputArtifacts = append(outputArtifacts, objectArtifacts...)
 		}
 	}()
-	defer os.RemoveAll(filepath.Join(workDir, "objects"))
-	defer os.RemoveAll(filepath.Join(workDir, "objects-out"))
 	if dispatchtest.Enabled(ctx) {
 		ctx = preparedtest.WithBindings(ctx, req.Artifacts, inbox)
 	}
@@ -482,7 +499,6 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 	}
 
 	// Find and filter input thin pack artifact
-	var thinPackArtifact jobdb.Artifact
 	var nonThinPackArtifacts []jobdb.Artifact
 
 	for _, art := range inputArtifacts {
@@ -516,6 +532,7 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 		return zero, nil, err
 	}
 	// Persist observations separately from GitResult: observing a floating ref
+	ctx = fullContext.BaseContext(ctx)
 	// must not pin subsequent execution, but inspection needs the exact checkout.
 	observedHead, observeErr := common.HeadCommit(ctx, fullContext.WorktreePath, fullContext.Workspace.HasEmptyBase(fullContext.ResolvedBaseHash, fullContext.ParentHash))
 	if observeErr != nil {
@@ -895,6 +912,9 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 	if source, ok := opDeps.(interface{ WorkspaceBase() string }); ok && stepErr == nil {
 		rebasedBase = source.WorkspaceBase()
 		if rebasedBase != "" {
+			if err := fullContext.PinBase(ctx, rebasedBase); err != nil {
+				return zero, outputArtifacts, err
+			}
 			fullContext.ParentHash = rebasedBase
 			fullContext.ResolvedBaseHash = rebasedBase
 			// Persist just the pending commits on top of the new base.
@@ -923,6 +943,9 @@ func (t opExecutor) doPrepared(ctx context.Context, jobTool ops.JobTool, req Act
 		// PersistWithDiffs created artifacts (changes were made)
 		// Append all artifacts (thin pack + diffs) to output
 		outputArtifacts = append(outputArtifacts, persistArtifacts...)
+		if err := fullContext.PinBase(ctx, fullContext.ParentHash); err != nil {
+			return zero, outputArtifacts, errors.Join(stepErr, err)
+		}
 	} else if rebasedBase != "" {
 		// A refresh with no pending commits still commits to this exact base.
 		// It needs no snapshot: the base is available from the repository.
@@ -1150,7 +1173,7 @@ func materializeHTTPBinding(ctx context.Context, inbox string, name string, arti
 	}
 
 	if artifactRef.External != nil && artifactRef.External.Expand {
-		tmpDir, err := os.MkdirTemp("", "external-artifact-*")
+		tmpDir, err := os.MkdirTemp(workerscratch.TempDir(ctx), "external-artifact-*")
 		if err != nil {
 			return err
 		}

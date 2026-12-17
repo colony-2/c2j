@@ -110,6 +110,7 @@ func workspaceTestWorker(t *testing.T, extraOps ...coreops.RegisterableOp) *jobw
 	withRegisteredOps(t, append(append([]coreops.RegisterableOp{op}, recipeops.GetOps()...), extraOps...)...)
 	registry, err := workerops.NewActivityRegistry()
 	require.NoError(t, err)
+	t.Cleanup(registry.Close)
 	ws, err := NewRecipeWorker(coreops.NewServiceDepsBuilder().Build(), registry)
 	require.NoError(t, err)
 	return ws

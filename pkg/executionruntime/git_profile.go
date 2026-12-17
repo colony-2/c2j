@@ -221,13 +221,30 @@ func (w *guardedTask) runWithGitProfile(base context.Context, tc jobworkflow.Tas
 	if out != nil {
 		raw, e := out.GetData()
 		if e != nil {
+			discardTaskArtifacts(tc, out)
 			return nil, e
 		}
 		if e = scope.CheckOutput(raw); e != nil {
+			discardTaskArtifacts(tc, out)
 			return nil, e
 		}
 	}
 	return out, err
+}
+
+func discardTaskArtifacts(tc jobworkflow.TaskContext, out jobdb.TaskData) {
+	artifacts, err := out.GetArtifacts()
+	if err != nil {
+		return
+	}
+	for _, artifact := range artifacts {
+		if _, err := artifact.ArtifactKey(); err == nil {
+			continue
+		}
+		if err := artifact.Cleanup(); err != nil && tc.Logger != nil {
+			tc.Logger.Warn("Could not clean discarded task artifact")
+		}
+	}
 }
 
 // Submission must use the renewed owner lease, just like fresh secret reads.

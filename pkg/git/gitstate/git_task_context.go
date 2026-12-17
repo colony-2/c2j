@@ -58,6 +58,7 @@ func NewGlobalGitTaskContext(tec contextual.TaskExecutionContext) *GlobalGitTask
 type GitTaskContext struct {
 	*GlobalGitTaskContext        // Pointer embedding - shares data with global context
 	WorktreePath          string `json:"worktree_path,omitempty"`
+	base                  *baseLease
 }
 
 // NewGitTaskContext creates a GitTaskContext from TaskExecutionContext

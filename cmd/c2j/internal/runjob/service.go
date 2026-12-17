@@ -187,9 +187,13 @@ func buildDeps(ctx context.Context, opts Options) (*runnerDeps, func(), error) {
 		return nil, nil, fmt.Errorf("open JobDB runtime: %w", err)
 	}
 	ready := false
+	var activityRegistry *workerops.ActivityRegistry
 	defer func() {
 		if !ready {
 			_ = handle.Cleanup()
+			if activityRegistry != nil {
+				activityRegistry.Close()
+			}
 		}
 	}()
 
@@ -206,7 +210,7 @@ func buildDeps(ctx context.Context, opts Options) (*runnerDeps, func(), error) {
 	}
 	serviceDeps := coreops.NewServiceDepsBuilder().WithWorkflowControl(ctl).Build()
 
-	activityRegistry, err := workerops.NewActivityRegistry()
+	activityRegistry, err = workerops.NewActivityRegistry()
 	if err != nil {
 		if stopRegistry != nil {
 			stopRegistry()
@@ -265,6 +269,7 @@ func buildDeps(ctx context.Context, opts Options) (*runnerDeps, func(), error) {
 		if deps.stopRuntime != nil {
 			_ = deps.stopRuntime()
 		}
+		activityRegistry.Close()
 		if deps.stopRegistry != nil {
 			deps.stopRegistry()
 		}
