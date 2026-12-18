@@ -62,7 +62,7 @@ type Scope struct {
 	resolve       Resolver
 	selection     Selection
 	additional    map[string]bool
-	credentials   map[string][32]byte
+	providerByURL map[string]string
 	workspaceAuth *workspaceAuth
 	redactor      *secrets.Redactor
 	ownsRedactor  bool
@@ -161,7 +161,7 @@ func (s *Scope) setActive(active bool) error {
 		return err
 	}
 	s.active = active
-	s.credentials = nil
+	s.providerByURL = nil
 	s.generation++
 	return nil
 }
@@ -248,6 +248,10 @@ func CacheNamespace(ctx context.Context) string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.cacheNamespaceLocked()
+}
+
+func (s *Scope) cacheNamespaceLocked() string {
 	profile := s.profile
 	if !s.active {
 		profile = Profile{}
@@ -262,38 +266,33 @@ func WorkspaceCacheSupported(ctx context.Context, route string) bool {
 }
 
 type workspaceAuth struct {
-	url  string
-	hash [32]byte
+	url        string
+	providerID string
 }
 
 func BindWorkspaceCacheAuth(ctx context.Context, route string, local bool, admitted string) (func(), bool) {
-	if current, ok := WorkspaceCacheAdmission(ctx, route, local); !ok || current != admitted {
-		return nil, false
-	}
 	if local {
+		if CacheNamespace(ctx) != admitted {
+			return nil, false
+		}
 		return func() {}, true
 	}
 	scope := FromContext(ctx)
-	parsed, err := url.Parse(route)
-	if err != nil || scope == nil {
+	if scope == nil {
 		return nil, false
 	}
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
-	if scope.workspaceAuth != nil {
+	// Validate and bind the same observation, even if another helper resolves
+	// a credential between admission and this fetch.
+	current, guard, ok := scope.workspaceCacheAdmissionLocked(route)
+	if !ok || current != admitted || scope.workspaceAuth != nil {
 		return nil, false
 	}
-	guard := &workspaceAuth{}
-	if scope.active {
-		if entry, err := scope.profile.Match(parsed.Scheme, parsed.Host, strings.TrimPrefix(parsed.Path, "/"), ""); err == nil {
-			guard.url = entry.URL
-			guard.hash = scope.credentials[entry.URL]
-		}
-	}
-	scope.workspaceAuth = guard
+	scope.workspaceAuth = &guard
 	return func() {
 		scope.mu.Lock()
-		if scope.workspaceAuth == guard {
+		if scope.workspaceAuth == &guard {
 			scope.workspaceAuth = nil
 		}
 		scope.mu.Unlock()
@@ -301,32 +300,37 @@ func BindWorkspaceCacheAuth(ctx context.Context, route string, local bool, admit
 }
 
 func WorkspaceCacheAdmission(ctx context.Context, route string, local bool) (string, bool) {
-	namespace := CacheNamespace(ctx)
 	if local {
-		return namespace, true
+		return CacheNamespace(ctx), true
 	}
 	scope := FromContext(ctx)
 	if scope == nil {
 		return "", false
 	}
-	parsed, err := url.Parse(route)
-	if err != nil {
-		return "", false
-	}
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
-	if scope.ctx.Err() != nil {
-		return "", false
+	key, _, ok := scope.workspaceCacheAdmissionLocked(route)
+	return key, ok
+}
+
+func (s *Scope) workspaceCacheAdmissionLocked(route string) (string, workspaceAuth, bool) {
+	parsed, err := url.Parse(route)
+	if err != nil || s.ctx.Err() != nil {
+		return "", workspaceAuth{}, false
 	}
-	if !scope.active {
-		return namespace, true
+	namespace := s.cacheNamespaceLocked()
+	if !s.active {
+		return namespace, workspaceAuth{}, true
 	}
-	entry, err := scope.profile.Match(parsed.Scheme, parsed.Host, strings.TrimPrefix(parsed.Path, "/"), "")
+	entry, err := s.profile.Match(parsed.Scheme, parsed.Host, strings.TrimPrefix(parsed.Path, "/"), "")
 	if err != nil {
-		return namespace, true // Admitted anonymously by ls-remote.
+		return namespace, workspaceAuth{}, true // Admitted anonymously by ls-remote.
 	}
-	identity, authenticated := scope.credentials[entry.URL]
-	return fmt.Sprintf("%s:%x", namespace, identity), authenticated
+	// The profile namespace already includes the username, destination and
+	// secret reference. The same provider can mint a new token and version
+	// for every Git request, including ls-remote and its subsequent fetch.
+	provider, authenticated := s.providerByURL[entry.URL]
+	return fmt.Sprintf("%s:%x", namespace, provider), workspaceAuth{url: entry.URL, providerID: provider}, authenticated
 }
 
 func (s *Scope) serve(w http.ResponseWriter, r *http.Request) {
@@ -442,14 +446,14 @@ func (s *Scope) serve(w http.ResponseWriter, r *http.Request) {
 		res = Response{Error: "execution access ended"}
 	}
 	if credentialURL != "" && res.Secret != nil {
-		fingerprint := sha256.Sum256([]byte(res.Username + "\x00" + res.Secret.ProviderID + "\x00" + res.Secret.Version + "\x00" + res.Secret.Value))
-		if bound := s.workspaceAuth; bound != nil && (bound.url != credentialURL || bound.hash != fingerprint) {
+		auth := workspaceAuth{url: credentialURL, providerID: res.Secret.ProviderID}
+		if bound := s.workspaceAuth; bound != nil && *bound != auth {
 			res = Response{Error: "Git authorization changed during workspace preparation"}
 		} else {
-			if s.credentials == nil {
-				s.credentials = make(map[string][32]byte)
+			if s.providerByURL == nil {
+				s.providerByURL = make(map[string]string)
 			}
-			s.credentials[credentialURL] = fingerprint
+			s.providerByURL[credentialURL] = auth.providerID
 		}
 	}
 	_ = json.NewEncoder(w).Encode(res)

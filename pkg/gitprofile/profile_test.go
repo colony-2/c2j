@@ -212,6 +212,65 @@ func TestScopeFreshnessClearAndIsolation(t *testing.T) {
 	require.True(t, os.IsNotExist(err))
 }
 
+func TestWorkspaceCacheCredentialRenewal(t *testing.T) {
+	const route = "https://git.example/team/repo.git"
+	var current atomic.Value
+	resolve := func(_ context.Context, names []string) (jobdb.SecretResolveResult, error) {
+		return jobdb.SecretResolveResult{Secrets: map[string]jobdb.SecretValue{
+			names[0]: current.Load().(jobdb.SecretValue),
+		}}, nil
+	}
+	s, err := NewScope(t.Context(), Selection{}, fixtureSnapshot(), resolve, "")
+	require.NoError(t, err)
+	defer s.Close()
+	ctx := s.Context()
+	socket := filepath.Join(s.dir, "resolver.sock")
+	req := Request{Operation: "credential", Protocol: "https", Host: "git.example", Path: "team/repo.git"}
+	_, ok := WorkspaceCacheAdmission(ctx, route, false)
+	require.False(t, ok, "a matching profile alone must not admit a cache entry")
+	initial := jobdb.SecretValue{ProviderID: "issuer", Value: "first-token", Version: "v1"}
+	current.Store(initial)
+	_, err = Call(ctx, socket, req)
+	require.NoError(t, err)
+	key, ok := WorkspaceCacheAdmission(ctx, route, false)
+	require.True(t, ok)
+	unbind, ok := BindWorkspaceCacheAuth(ctx, route, false, key)
+	require.True(t, ok)
+	for _, renewed := range []jobdb.SecretValue{
+		{ProviderID: "issuer", Value: "first-token", Version: "v2"},
+		{ProviderID: "issuer", Value: "second-token", Version: "v1"},
+	} {
+		current.Store(renewed)
+		res, err := Call(ctx, socket, req)
+		require.NoError(t, err)
+		require.Equal(t, renewed.Value, res.Secret.Value)
+		require.Equal(t, renewed.Version, res.Secret.Version)
+		after, ok := WorkspaceCacheAdmission(ctx, route, false)
+		require.True(t, ok)
+		require.Equal(t, key, after)
+	}
+	otherRoute := req
+	otherRoute.Path = "team/special/repo.git"
+	_, err = Call(ctx, socket, otherRoute)
+	require.ErrorContains(t, err, "Git authorization changed")
+	expired := time.Now().Add(-time.Minute)
+	current.Store(jobdb.SecretValue{ProviderID: "issuer", Value: "expired-token", ExpiresAt: &expired})
+	_, err = Call(ctx, socket, req)
+	require.ErrorContains(t, err, "secret resolution unavailable")
+	initial.ProviderID = "other-issuer"
+	current.Store(initial)
+	_, err = Call(ctx, socket, req)
+	require.ErrorContains(t, err, "Git authorization changed")
+	unbind()
+	_, err = Call(ctx, socket, req)
+	require.NoError(t, err)
+	other, ok := WorkspaceCacheAdmission(ctx, route, false)
+	require.True(t, ok)
+	require.NotEqual(t, key, other)
+	_, ok = BindWorkspaceCacheAuth(ctx, route, false, key)
+	require.False(t, ok)
+}
+
 func TestRedactionSurvivesCancellationUntilTaskReturns(t *testing.T) {
 	ctx, cancel := context.WithCancel(celltest.Context(context.Background()))
 	defer cancel()

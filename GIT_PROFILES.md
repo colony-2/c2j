@@ -72,6 +72,8 @@ c2j git activate NAME
 
 These commands require a live execution socket. JSON is the default; raw configuration output requires a string. Secret reads are limited to the active profile and validated operation-input secret references. The credential helper resolves fresh values using the latest lease, preserves expiry, and never renews the lease itself.
 
+Managed workspaces can reuse Git objects within a job when a provider refreshes a token or its version, even between `git ls-remote` and `git fetch`. Each checkout still contacts the origin. The cache treats renewals from the same provider for the same profile entry as having the same repository access. Use distinct secret references for identities with different access.
+
 Activation and clearing normally happen internally. Manual `clear` removes profile routing and credential access while retaining settings that prevent helper/prompt fallback. `activate` can restore only the profile authorized for that scope. Neither command mutates global Git configuration or persistent profiles. Parallel nodes use separate files and sockets; cancellation and completion close access. This is execution configuration, not an OS sandbox against code with broader authority.
 
 Each task creates its own Git scope before preparation. The scope is passed directly

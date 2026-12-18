@@ -12,11 +12,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/colony-2/c2j/internal/buildinfo"
 	"github.com/colony-2/c2j/internal/celltest"
+	"github.com/colony-2/c2j/pkg/git/gitstate"
 	"github.com/colony-2/c2j/pkg/gitprofile"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	jobdbcelltest "github.com/colony-2/jobdb/pkg/jobdb/celltest"
@@ -272,12 +274,13 @@ func TestRoutedGitCloneFetchAndServerEnforcedReadOnly(t *testing.T) {
 			backend := &cgi.Handler{Path: git, Args: []string{"http-backend"}, Dir: root, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				user, password, ok := r.BasicAuth()
-				if !ok || user != "bot" || (password != "ro-value" && password != "rw-value") {
+				readOnly := password == "ro-value" || password == "ro-refreshed"
+				if !ok || user != "bot" || (!readOnly && password != "rw-value") {
 					w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
 					w.WriteHeader(http.StatusUnauthorized)
 					return
 				}
-				if password == "ro-value" && (strings.HasSuffix(r.URL.Path, "git-receive-pack") || r.URL.Query().Get("service") == "git-receive-pack") {
+				if readOnly && (strings.HasSuffix(r.URL.Path, "git-receive-pack") || r.URL.Query().Get("service") == "git-receive-pack") {
 					w.WriteHeader(http.StatusForbidden)
 					return
 				}
@@ -322,6 +325,47 @@ func TestRoutedGitCloneFetchAndServerEnforcedReadOnly(t *testing.T) {
 			published, err := exec.Command(git, "--git-dir="+bare, "rev-parse", "main").Output()
 			require.NoError(t, err)
 			require.Equal(t, string(local), string(published))
+			t.Run("managed workspace credential rotation", func(t *testing.T) {
+				testManagedWorkspaceRotation(t, wrapper, snapshot, strings.TrimSpace(string(published)))
+			})
 		})
 	}
+}
+
+func testManagedWorkspaceRotation(t *testing.T, wrapper string, snapshot jobdb.ConfigurationSnapshot, head string) {
+	controller := gitstate.NewManagedController()
+	defer controller.Close()
+	var calls atomic.Int32
+	resolve := func(_ context.Context, names []string) (jobdb.SecretResolveResult, error) {
+		n := calls.Add(1)
+		value := "ro-value"
+		if n > 1 {
+			value = "ro-refreshed"
+		}
+		return jobdb.SecretResolveResult{Secrets: map[string]jobdb.SecretValue{
+			names[0]: {ProviderID: "issuer", Value: value, Version: fmt.Sprint(n)},
+		}}, nil
+	}
+	checkout := func() string {
+		t.Helper()
+		scope, err := gitprofile.NewScope(t.Context(), gitprofile.Selection{Explicit: true, Value: "ro"}, snapshot, resolve, wrapper, "tenant")
+		require.NoError(t, err)
+		defer scope.Close()
+		ctx := gitstate.WithBaseScope(scope.Context(), jobdb.JobKey{TenantId: "tenant", JobId: "job"})
+		task := &gitstate.GitTaskContext{
+			GlobalGitTaskContext: &gitstate.GlobalGitTaskContext{BaseRepo: "https://source.invalid/repo.git", BaseRef: "main"},
+			WorktreePath:         filepath.Join(t.TempDir(), "work"),
+		}
+		defer task.ReleaseBase(ctx, true)
+		require.NoError(t, controller.Restore(ctx, task, nil))
+		require.Equal(t, head, task.ResolvedBaseHash)
+		alternates, err := os.ReadFile(filepath.Join(task.WorktreePath, ".git", "objects", "info", "alternates"))
+		require.NoError(t, err)
+		return string(alternates)
+	}
+	first := checkout()
+	require.GreaterOrEqual(t, calls.Load(), int32(2), "ls-remote and fetch must resolve separately")
+	before := calls.Load()
+	require.Equal(t, first, checkout(), "a new task should reuse the same Git objects after renewal")
+	require.Greater(t, calls.Load(), before, "even a warm checkout must authenticate")
 }
