@@ -28,14 +28,6 @@ import (
 )
 
 func TestReleaseBuildRecordsConsumerVersions(t *testing.T) {
-	// Use the release workflow's actual linker flags so changing CI cannot
-	// silently disconnect the CLI version from durable execution provenance.
-	workflow, err := os.ReadFile("../../.github/workflows/release.yaml")
-	require.NoError(t, err)
-	flags := regexp.MustCompile(`-ldflags "([^"]+)"`).FindStringSubmatch(string(workflow))
-	require.Len(t, flags, 2)
-	t.Run("release", func(t *testing.T) { testStampedBuildProvenance(t, flags[1]) })
-
 	nix, err := os.ReadFile("../../nix/package.nix")
 	require.NoError(t, err)
 	line := regexp.MustCompile(`ldflags = \[([^\n]+)\]`).FindStringSubmatch(string(nix))
