@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/colony-2/c2j/internal/preparedtest"
 	recipeartifacts "github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/configuration"
 	"github.com/colony-2/c2j/pkg/contextual"
@@ -251,9 +252,10 @@ type TargetResolver interface {
 }
 
 type preparedCase struct {
-	Recipe       *recipecore.Recipe
-	ResolvedHash string
-	Validation   ValidationResult
+	Recipe             *recipecore.Recipe
+	ResolvedHash       string
+	Validation         ValidationResult
+	ExtensionManifests map[string]preparedtest.Manifest
 }
 
 func ExpandInlineRecipeTarget(ctx context.Context, target TargetRecipe, opts InlineTargetExpansionOptions) (TargetRecipe, []Issue, error) {
@@ -423,10 +425,12 @@ func prepareCase(ctx context.Context, opts HarnessOptions, tenantID string, req 
 	validate.Errors = append(validate.Errors, validateRecipeSemantics(req)...)
 	validate.Errors = append(validate.Errors, validateDependencyAvailability(opts, req)...)
 	validate.Errors = append(validate.Errors, validateRuntimeCase(opts, req.Case)...)
+	manifests, manifestIssues := loadExtensionManifests(opts.FixtureRoot, req.Case.Runtime)
+	validate.Errors = append(validate.Errors, manifestIssues...)
 	validate.Errors = append(validate.Errors, validateIncludeMocks(req.Case, recipeDef)...)
 	validate.Warnings = warns
 	validate.Valid = len(validate.Errors) == 0
-	return preparedCase{Recipe: recipeDef, ResolvedHash: recipeHash, Validation: validate}
+	return preparedCase{Recipe: recipeDef, ResolvedHash: recipeHash, Validation: validate, ExtensionManifests: manifests}
 }
 
 func validateRecipeExecutionSemantics(ctx context.Context, opts HarnessOptions, tenantID string, req caseInput, recipeDef *recipecore.Recipe, recipeHash string) []Issue {

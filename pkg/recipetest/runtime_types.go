@@ -23,13 +23,14 @@ type RuntimeCase struct {
 	Backend  string             `json:"backend,omitempty"`
 	Observe  *ObservationConfig `json:"observe,omitempty"`
 	// Synthetic, case-local tenant values; never use production credentials.
-	Secrets      map[string]string      `json:"secrets,omitempty"`
-	Config       map[string]any         `json:"config,omitempty"`
-	ObserveFiles []string               `json:"observe_files,omitempty"`
-	ExpectError  string                 `json:"expect_error,omitempty"`
-	Cell         string                 `json:"cell,omitempty"`
-	Cells        map[string]CellFixture `json:"cells,omitempty"`
-	Responses    []InputFixture         `json:"responses,omitempty"`
+	Secrets            map[string]string      `json:"secrets,omitempty"`
+	Config             map[string]any         `json:"config,omitempty"`
+	ObserveFiles       []string               `json:"observe_files,omitempty"`
+	ExpectError        string                 `json:"expect_error,omitempty"`
+	Cell               string                 `json:"cell,omitempty"`
+	Cells              map[string]CellFixture `json:"cells,omitempty"`
+	Responses          []InputFixture         `json:"responses,omitempty"`
+	ExtensionManifests map[string]string      `json:"extension_manifests,omitempty"`
 }
 
 type CellFixture struct {

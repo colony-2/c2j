@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/colony-2/c2j/internal/jsonexact"
+	"github.com/colony-2/c2j/internal/preparedtest"
 	"github.com/colony-2/c2j/pkg/config"
 	"github.com/colony-2/c2j/pkg/configuration"
 	"github.com/colony-2/c2j/pkg/execution"
@@ -41,7 +42,12 @@ func ResolveInvocation(ctx context.Context, inv *ActivityInvocationRequest) (Too
 		start := time.Now()
 		var resolved *extops.ResolvedOp
 		var err error
-		if inv.Continuation != nil && extension.PinnedNix != nil {
+		if fixture, bound := preparedtest.ManifestFor(ctx, extension.Selector); bound {
+			if inv.Continuation != nil {
+				return req, fmt.Errorf("cannot resume a provider with a native-test manifest fixture")
+			}
+			resolved, err = extops.ResolveFixtureManifest(extension.Selector, fixture)
+		} else if inv.Continuation != nil && extension.PinnedNix != nil {
 			resolved, err = extops.RestoreNixDescription(extension.Selector, extension.PinnedNix)
 		} else {
 			resolved, err = extops.Resolve(ctx, extension.Selector, extension.Options)
@@ -102,7 +108,7 @@ func ResolveInvocation(ctx context.Context, inv *ActivityInvocationRequest) (Too
 		}
 		inv.Input["inputs"] = inputs
 
-		if len(resolved.Spec.Dependencies) > 0 || resolved.Spec.Python != nil {
+		if !resolved.FixtureManifest && (len(resolved.Spec.Dependencies) > 0 || resolved.Spec.Python != nil) {
 			req.Scopes = append(req.Scopes, toolenv.Scope{ID: "op:" + extension.Selector, Packages: resolved.Spec.Dependencies, Python: execution.ChoosePython(nil, resolved.Spec.Python)})
 		}
 	}

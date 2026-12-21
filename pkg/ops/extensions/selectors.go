@@ -40,6 +40,7 @@ type ResolvedSelectorPath struct {
 type ResolvedOp struct {
 	Nix              *toolenv.NixPackage `json:",omitempty"`
 	NixRoot          string              `json:",omitempty"`
+	FixtureManifest  bool                `json:",omitempty"`
 	Selector         string
 	ResolvedSelector string
 	ResolvedCommit   string
@@ -342,6 +343,10 @@ func loadResolvedOp(submittedSelector string, resolvedSelector string, resolvedC
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", specPath, err)
 	}
+	return decodeResolvedOp(submittedSelector, resolvedSelector, resolvedCommit, projectRoot, opDir, specPath, specBytes, false)
+}
+
+func decodeResolvedOp(submittedSelector, resolvedSelector, resolvedCommit, projectRoot, opDir, specPath string, specBytes []byte, fixture bool) (*ResolvedOp, error) {
 	if err := validateExtensionOpManifest(specBytes); err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", specPath, err)
 	}
@@ -358,6 +363,7 @@ func loadResolvedOp(submittedSelector string, resolvedSelector string, resolvedC
 	}
 
 	resolved := &ResolvedOp{
+		FixtureManifest:  fixture,
 		Selector:         submittedSelector,
 		ResolvedSelector: resolvedSelector,
 		ResolvedCommit:   resolvedCommit,
@@ -368,6 +374,9 @@ func loadResolvedOp(submittedSelector string, resolvedSelector string, resolvedC
 	}
 	if strings.TrimSpace(resolved.Spec.Name) == "" {
 		resolved.Spec.Name = filepath.Base(opDir)
+		if fixture {
+			resolved.Spec.Name = path.Base(path.Dir(specPath))
+		}
 	}
 	return RestoreResolvedOp(resolved)
 }

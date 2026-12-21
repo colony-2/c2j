@@ -64,6 +64,44 @@ Without it, existing cases retain the fast mock executor, including older cases
 labelled `integration_case`. Each runtime case has its own temporary database
 and Git repositories; no standalone server or Go project is required.
 
+### Mocking a pinned Git extension offline
+
+Use `runtime.extension_manifests` to bind the exact selector already written
+in the recipe's `op:` to a local `op.yaml`. The key must be a Git extension
+selector with a full 40-character hexadecimal commit, not a branch, tag, or
+short hash. The value is a path inside the suite directory, not the consuming
+worktree. A missing or invalid manifest (including a path or symlink that
+escapes the suite directory) fails validation; it does not fall back to Git.
+
+```yaml
+cases:
+  - id: offline-ask
+    type: integration_case
+    runtime:
+      extension_manifests:
+        'git+https://example.invalid/provider.git//ask@1234567890abcdef1234567890abcdef12345678': fixtures/ask/op.yaml
+    mocks:
+      ops:
+        - match:
+            selector: 'git+https://example.invalid/provider.git//ask@1234567890abcdef1234567890abcdef12345678'
+          behavior:
+            mode: return
+            outputs: {answer: ready}
+```
+
+The binding applies only in that case. The authored selector still matches
+the mock, and preparation uses the fixture's defaults and schemas, normal
+secret permissions, and artifact staging. Use `return` to supply a result for
+output validation, or `fail` to script a provider error. Existing prepared
+barriers can also supply scripted completions. A bound extension cannot run
+its command or use passthrough, and its manifest's provider dependencies are
+not installed. Other operations and unbound selectors behave normally.
+
+Diagnostics identify the resolved source as `fixture:<suite-relative path>`
+without claiming a verified Git commit. Keep the fixture in sync with the
+intended provider contract: this check does not verify the remote manifest,
+fetch credentials, or provider execution.
+
 For recipes with fixed execution requirements, `runtime.allocation` can provide
 synthetic facts to the case-local admission guard, for example
 `{schema_version: 2, base: ubuntu-26.04-amd64}`. Facts use the normal allocation

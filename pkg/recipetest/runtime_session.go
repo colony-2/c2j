@@ -7,6 +7,7 @@ import (
 
 	"github.com/colony-2/c2j/internal/dispatchtest"
 	"github.com/colony-2/c2j/internal/includetest"
+	"github.com/colony-2/c2j/internal/preparedtest"
 	"github.com/colony-2/c2j/internal/scenariotest"
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/executionruntime"
@@ -158,6 +159,9 @@ func (f *runtimeFixture) startSession(ctx context.Context, s *workerSession) err
 		return fmt.Errorf("worker session already started")
 	}
 	local, cancel := context.WithCancel(ctx)
+	if len(f.extensionManifests) > 0 {
+		local = preparedtest.WithManifests(local, f.extensionManifests)
+	}
 	if len(f.c.Mocks.Includes) > 0 {
 		local = includetest.WithControl(local, includetest.Control{Matches: f.matchesIncludeMock, Reject: f.rejectIncludeMock})
 	}

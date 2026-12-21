@@ -61,7 +61,7 @@ func PrepareTools(ctx context.Context, req ToolSetupRequest) ToolSetupResult {
 			Reference: req.Extension.Selector, Identity: req.Extension.Nix.StorePath,
 			Scope: "op", WallMS: time.Since(start).Milliseconds(), Outcome: outcome,
 		})
-	} else if req.Extension != nil {
+	} else if req.Extension != nil && !req.Extension.FixtureManifest {
 		if _, e := os.Stat(req.Extension.SpecPath); e != nil {
 			selector := req.Extension.ResolvedSelector
 			if selector == "" {

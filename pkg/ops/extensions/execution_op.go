@@ -93,6 +93,10 @@ func executeExtension(deps ops.OpDependencies, ctx context.Context, input Execut
 		repoRef = strings.TrimSpace(gitCtx.RecipeSourceRef)
 	}
 	resolved, _ := ctx.Value(preparedOpKey{}).(*ResolvedOp)
+	_, fixtureBound := preparedtest.ManifestFor(ctx, input.Selector)
+	if fixtureBound && (resolved == nil || !resolved.FixtureManifest || resolved.Selector != input.Selector) {
+		return nil, fmt.Errorf("invoke a bound extension directly with op: %s so c2j can prepare its native-test manifest", input.Selector)
+	}
 	var err error
 	if resolved == nil {
 		if IsNixSelector(input.Selector) {
@@ -239,6 +243,9 @@ func executeExtension(deps ops.OpDependencies, ctx context.Context, input Execut
 		Inputs: payload, Env: env,
 	})
 	if !scripted {
+		if fixtureBound || resolved.FixtureManifest {
+			return nil, errors.Join(fmt.Errorf("bound extension %q requires a scripted completion; provider launch is disabled", input.Selector), err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("prepared completion selection: %w", err)
 		}

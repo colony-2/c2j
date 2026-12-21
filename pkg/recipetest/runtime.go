@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/colony-2/c2j/internal/celltest"
+	"github.com/colony-2/c2j/internal/preparedtest"
 	"github.com/colony-2/c2j/pkg/cellref"
 	"github.com/colony-2/c2j/pkg/childbroker"
 	"github.com/colony-2/c2j/pkg/contextual"
@@ -32,6 +33,7 @@ import (
 )
 
 type runtimeFixture struct {
+	extensionManifests  map[string]preparedtest.Manifest
 	controlledResponses map[int]*controlledResponse
 	nativeMu            sync.Mutex
 	scenario            *scenarioState
@@ -79,6 +81,7 @@ func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, 
 		}
 	}()
 	f := &runtimeFixture{opts: opts, c: req.Case, root: root, cells: map[string]string{}, selected: map[string]int{}, callIndexes: map[string]int{}, used: map[int]struct{}{}, responses: map[int]bool{}}
+	f.extensionManifests = prepared.ExtensionManifests
 	defer func() {
 		if result.Runtime == nil {
 			if caseDrained {
@@ -543,6 +546,9 @@ func (f *runtimeFixture) invoke(deps coreops.OpDependencies, ctx context.Context
 	}
 	key := deps.JobTool().GetJobKey()
 	identity := key.JobId + "/" + g.InvokeHash + "/" + op
+	selector, _ := in["selector"].(string)
+	_, bound := preparedtest.ManifestFor(ctx, selector)
+	bound = bound && op == "extension_execution"
 	f.mu.Lock()
 	idx, seen := f.selected[identity]
 	exists := seen && idx >= 0
@@ -561,10 +567,9 @@ func (f *runtimeFixture) invoke(deps coreops.OpDependencies, ctx context.Context
 				used[i] = struct{}{}
 			}
 		}
-		selector, _ := in["selector"].(string)
 		for i := range eligible {
 			if sel := eligible[i].Match.Selector; sel != "" {
-				if sel != selector && !strings.HasSuffix(g.NodePath, "/"+sel) {
+				if sel != selector && (bound || !strings.HasSuffix(g.NodePath, "/"+sel)) {
 					used[i] = struct{}{}
 				} else if eligible[i].Match.Op == "" {
 					eligible[i].Match.Op = "extension_execution"
@@ -633,8 +638,9 @@ func (f *runtimeFixture) invoke(deps coreops.OpDependencies, ctx context.Context
 	}
 	callIndex := f.callIndexes[identity]
 	f.mu.Unlock()
+	mockRan := exists && !bound
 	defer func() {
-		if exists {
+		if mockRan {
 			f.mu.Lock()
 			f.event(OrderingEvent{Kind: "fixture_return", JobID: key.JobId, Cell: cell, NodePath: g.NodePath})
 			f.mu.Unlock()
@@ -683,9 +689,32 @@ func (f *runtimeFixture) invoke(deps coreops.OpDependencies, ctx context.Context
 		return real(deps, ctx, in)
 	}
 	mock := f.c.Mocks.Ops[idx]
+	if bound {
+		switch mock.Behavior.Mode {
+		case "return", "fail":
+			ctx = preparedtest.WithCompletion(ctx, func(local context.Context, _ preparedtest.Invocation) ([]byte, bool, error) {
+				mockRan = true
+				out, err := f.applyMock(local, deps, mock, idx, cell)
+				if err != nil {
+					return nil, true, err
+				}
+				data, err := json.Marshal(map[string]any{"output": out})
+				return data, true, err
+			})
+			return real(deps, ctx, in)
+		default:
+			return nil, fmt.Errorf("bound extension %q requires a scripted completion; mock mode %q is not allowed", selector, mock.Behavior.Mode)
+		}
+	}
 	if mock.Behavior.Mode == "passthrough" {
 		return real(deps, ctx, in)
 	}
+	return f.applyMock(ctx, deps, mock, idx, cell)
+}
+
+func (f *runtimeFixture) applyMock(ctx context.Context, deps coreops.OpDependencies, mock OpMock, idx int, cell string) (map[string]any, error) {
+	g := deps.GitContext()
+	key := deps.JobTool().GetJobKey()
 	if mock.Behavior.Mode == "fail" {
 		message := "fixture failure"
 		if mock.Behavior.Error != nil {
