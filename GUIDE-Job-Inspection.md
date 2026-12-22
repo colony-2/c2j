@@ -12,6 +12,35 @@ For exact retained input evidence, use [task input history](GUIDE-Task-Input-His
 Its `job inputs list/show/artifact` commands require the authenticated helper and
 have no standalone credential route.
 
+## Cancel a job and link its successor
+
+```sh
+c2j job cancel OLD --superseded-by NEW
+```
+
+Supply distinct, exact job IDs for two existing jobs in the configured remote
+JobDB tenant. Both job IDs and the resolved tenant ID must be nonempty and
+contain only ASCII letters, digits, `.`, `_`, `-`, or `~`. Neither `.` nor `..`
+is a valid ID. The command rejects IDs outside this form before contacting
+JobDB so URL handling cannot change which job it addresses.
+Use `--jobdb` to select the remote explicitly, or use the usual
+`C2J_JOBDB` or project configuration. The URI and its decoded tenant path
+must not have surrounding whitespace; the command does not trim them to
+select a tenant. Set `JOBDB_BEARER_TOKEN` to credentials
+authorized to read both jobs and cancel OLD. The remote must support native
+job supersession. There is no ordinary cancellation mode; embedded JobDB and
+task-broker connections are not supported.
+
+The command sends at most one linked cancellation. It exits successfully only
+when an exact read of OLD through the same connection confirms NEW as its
+successor, even if the cancel response was lost or unreadable. Use `--json` to
+get `tenant_id`, `job_id`, and `superseded_by` on
+success. If OLD completed first and no link was made, the command reports that
+and exits nonzero. A failed read or absent or different successor that does not
+establish that outcome is reported as unconfirmed. Do not retry cancellation
+just because the response was unconfirmed; check OLD through an authorized
+JobDB read first.
+
 ## Find the relevant work
 
 ```sh

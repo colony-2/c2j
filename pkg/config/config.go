@@ -37,6 +37,10 @@ type StringOrCommand struct {
 	Command string
 }
 
+type jobDBURIConfig struct {
+	StringOrCommand
+}
+
 type DependentsConfig struct {
 	mode    string
 	Repos   []string // Repository projection of Entries, retained for repo-only callers.
@@ -60,7 +64,7 @@ type fileConfig struct {
 	Execution  ExecutionDefaults `yaml:"execution"`
 	Packages   PackageList       `yaml:"packages"`
 	Base       string            `yaml:"base"`
-	JobDB      StringOrCommand   `yaml:"jobdb"`
+	JobDB      jobDBURIConfig    `yaml:"jobdb"`
 	Dependents DependentsConfig  `yaml:"dependents"`
 	Self       SelfConfig        `yaml:"self"`
 	Root       CellRefConfig     `yaml:"root"`
@@ -119,6 +123,16 @@ func (s *StringOrCommand) UnmarshalYAML(node *yaml.Node) error {
 	default:
 		return fmt.Errorf("expected a scalar string or mapping with command")
 	}
+}
+
+func (source *jobDBURIConfig) UnmarshalYAML(node *yaml.Node) error {
+	if err := source.StringOrCommand.UnmarshalYAML(node); err != nil {
+		return err
+	}
+	if node != nil && node.Kind == yaml.ScalarNode && node.Tag != "!!null" {
+		source.Value = node.Value
+	}
+	return nil
 }
 
 func (d *DependentsConfig) UnmarshalYAML(node *yaml.Node) error {
@@ -210,11 +224,33 @@ func (c *ProjectConfig) SelfRef(ctx context.Context) (string, error) {
 }
 
 func (c *ProjectConfig) JobDBURI(ctx context.Context) (string, error) {
-	uri, err := c.resolveScalar(ctx, c.raw.JobDB)
+	uri, err := c.resolveScalar(ctx, c.raw.JobDB.StringOrCommand)
 	if err != nil {
 		return "", fmt.Errorf("jobdb: %w", err)
 	}
 	return strings.TrimSpace(uri), nil
+}
+
+func (c *ProjectConfig) ExactJobDBURI(ctx context.Context) (string, error) {
+	source := c.raw.JobDB
+	if source.Command == "" {
+		return source.Value, nil
+	}
+	output, err := c.runCommandOutput(ctx, source.Command)
+	if err != nil {
+		return "", fmt.Errorf("jobdb: %w", err)
+	}
+	var uri string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if uri != "" && uri != line {
+			return "", fmt.Errorf("jobdb: command %q returned multiple values for a single-value field", source.Command)
+		}
+		uri = line
+	}
+	return uri, nil
 }
 
 func (c *ProjectConfig) RootRepo(ctx context.Context) (string, error) {
@@ -549,14 +585,22 @@ func (c *ProjectConfig) runSingleCommand(ctx context.Context, command string) (s
 }
 
 func (c *ProjectConfig) runMultiCommand(ctx context.Context, command string) ([]string, error) {
+	output, err := c.runCommandOutput(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	return nonEmptyLines(output), nil
+}
+
+func (c *ProjectConfig) runCommandOutput(ctx context.Context, command string) (string, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {
-		return nil, nil
+		return "", nil
 	}
 
 	argv, err := shellcmd.BuildArgv("bash", command)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = c.rootDir
@@ -566,9 +610,9 @@ func (c *ProjectConfig) runMultiCommand(ctx context.Context, command string) ([]
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	if err != nil {
-		return nil, fmt.Errorf("run command %q in %s: %w (%s)", command, c.rootDir, err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("run command %q in %s: %w (%s)", command, c.rootDir, err, strings.TrimSpace(stderr.String()))
 	}
-	return nonEmptyLines(stdout.String()), nil
+	return stdout.String(), nil
 }
 
 func (c fileConfig) hasGoBase() bool {

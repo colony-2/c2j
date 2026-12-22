@@ -22,6 +22,9 @@ type submissionRoute struct {
 }
 
 func resolveSubmissionRoute(ctx context.Context, o *Options) (*submissionRoute, error) {
+	if o.superseding() {
+		return resolveSupersessionRoute(ctx, o)
+	}
 	version := strings.TrimSpace(os.Getenv(jobcontext.CurrentContextVersionEnv))
 	if version != "" && version != jobcontext.CurrentContextVersion {
 		return nil, fmt.Errorf("unsupported current job context version")

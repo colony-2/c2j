@@ -89,6 +89,7 @@ c2j ready
 c2j list
 c2j job log JOB
 c2j job snapshot JOB --task TASK --dir ./recovered
+c2j job cancel OLD --superseded-by NEW
 c2j job clear-crash-concern JOB --reason 'worker issue fixed'
 c2j test
 ```
@@ -102,6 +103,10 @@ ready-to-use Git checkouts.
 Use `c2j job metrics JOB` to inspect tagged task counters, gauges and histograms.
 [Task metrics](GUIDE-Task-Metrics.md) explains emission, automatic timings,
 CPU coverage, ordinal/scope filters and completion snapshots.
+
+Use `c2j job cancel OLD --superseded-by NEW` to cancel OLD and confirm its link
+to an existing NEW job on an authenticated, supersession-capable remote JobDB.
+See [linked cancellation](GUIDE-Job-Inspection.md#cancel-a-job-and-link-its-successor).
 
 Use `c2j job clear-crash-concern JOB` to restore a job's crash credit and allow
 normal scheduling to resume on the same job. It supports `--jobdb`, `--embed`,
@@ -417,6 +422,32 @@ Submissions create independent jobs. To recover an ambiguous response for a
 prepared submission, use `--job-id ID` with `--request-file PATH` and replay the
 saved request with `--replay PATH` under the same authority. This does not replay
 a job's execution history; that is a read by tenant and exact job ID.
+
+### Submit a replacement job
+
+```bash
+c2j submit "Replacement work" --supersede OLD --jobdb https://jobdb.example/tenant
+```
+
+`--supersede` requires an authenticated remote with `JOBDB_BEARER_TOKEN`. Use
+exact tenant and job IDs containing only ASCII letters, digits, `.`, `_`, `-`,
+or `~`; `.` and `..` are not allowed. NEW gets a generated ID unless you set
+`--job-id`. Embedded, task/broker, `--run`, `--request-file`, and `--replay`
+submissions do not support this option.
+
+After confirming submission of NEW, c2j attempts one linked cancellation of
+OLD, with the reason `Superseded by job "NEW".` It leaves an already-finished
+OLD unchanged. Only an exact read of OLD showing NEW confirms the link. A
+confirmed link or finished-job skip exits successfully; a denied, unsupported,
+or unconfirmed supersession exits nonzero but still reports the confirmed NEW
+identity. With `--json`, inspect `supersession.status` and, when present,
+`supersession.reason` alongside the usual submission fields.
+
+Submission and cancellation are not atomic: NEW can become runnable before
+the cancellation outcome is known. c2j does not roll back NEW, and you should
+not blindly rerun after a partial failure. Wait flags still target exact jobs;
+`--wait-job-success OLD` may block NEW if OLD is cancelled. To link two jobs
+that already exist, use `c2j job cancel OLD --superseded-by NEW` instead.
 
 
 ### Basic forms

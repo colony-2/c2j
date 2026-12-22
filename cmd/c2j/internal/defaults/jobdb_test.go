@@ -142,3 +142,42 @@ func TestResolveJobDBTargetUsesEmbeddedProjectConfig(t *testing.T) {
 		t.Fatalf("target = %#v", target)
 	}
 }
+
+func TestResolveExactJobDBTargetPreservesPrecedenceAndLegacyTargets(testRun *testing.T) {
+	root := testRun.TempDir()
+	configDir := filepath.Join(root, ".c2")
+	if err := os.Mkdir(configDir, 0o700); err != nil {
+		testRun.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, explicit, env, config, tenant string
+		rejectExact                         bool
+	}{
+		{"explicit wins", "https://jobdb.example/flag", "https://jobdb.example/env%20", "jobdb: https://jobdb.example/config%20\n", "flag", false},
+		{"environment wins", "", "https://jobdb.example/env", "jobdb: https://jobdb.example/config%20\n", "env", false},
+		{"project command accepts line terminator", "", "", "jobdb: {command: 'echo https://jobdb.example/config'}\n", "config", false},
+		{"legacy explicit trims", "https://jobdb.example/flag%20", "https://jobdb.example/env", "", "flag", true},
+		{"legacy environment trims", "", "https://jobdb.example/env ", "", "env", true},
+		{"legacy project scalar trims", "", "", "jobdb: 'https://jobdb.example/config '\n", "config", true},
+		{"legacy project command trims", "", "", "jobdb:\n  command: |\n    echo 'https://jobdb.example/config '\n", "config", true},
+	} {
+		testRun.Run(test.name, func(testRun *testing.T) {
+			testRun.Setenv(JobDBEnv, test.env)
+			if err := os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte(test.config), 0o600); err != nil {
+				testRun.Fatal(err)
+			}
+			legacy, err := ResolveJobDBTarget(testRun.Context(), root, test.explicit)
+			if err != nil || legacy.TenantID != test.tenant {
+				testRun.Fatalf("legacy target = %#v, %v; want %q", legacy, err, test.tenant)
+			}
+			exact, err := ResolveExactJobDBTarget(testRun.Context(), root, test.explicit)
+			if test.rejectExact {
+				if err == nil {
+					testRun.Fatalf("exact resolver accepted lossy target: %#v", exact)
+				}
+			} else if err != nil || exact != legacy {
+				testRun.Fatalf("exact target = %#v, %v; want %#v", exact, err, legacy)
+			}
+		})
+	}
+}

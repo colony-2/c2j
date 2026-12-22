@@ -3,6 +3,7 @@ package submitjob
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,12 +30,13 @@ import (
 )
 
 type submitResult struct {
-	Cell     string `json:"cell"`
-	CellID   string `json:"cell_id"`
-	CellRepo string `json:"cell_repo"`
-	TenantID string `json:"tenant_id"`
-	JobID    string `json:"job_id"`
-	Recipe   string `json:"recipe"`
+	Cell         string              `json:"cell"`
+	CellID       string              `json:"cell_id"`
+	CellRepo     string              `json:"cell_repo"`
+	TenantID     string              `json:"tenant_id"`
+	JobID        string              `json:"job_id"`
+	Recipe       string              `json:"recipe"`
+	Supersession *supersessionResult `json:"supersession,omitempty"`
 }
 
 type targetCell = recipejob.ResolvedTarget
@@ -113,6 +115,13 @@ func Run(ctx context.Context, opts Options) error {
 			runtimeHandle.Cleanup()
 		}
 	}()
+	var oldFinished bool
+	if opts.superseding() {
+		oldFinished, err = preflightSupersession(ctx, runtimeHandle, opts)
+		if err != nil {
+			return err
+		}
+	}
 	if !hasBroker {
 		p, e := defaults.ExecutionBasePolicy(opts.SWFURL, opts.TenantID, runtimeHandle.Configuration)
 		if e != nil {
@@ -262,6 +271,9 @@ func Run(ctx context.Context, opts Options) error {
 			jobKey, err = starter.StartRecipeJob(ctx, start, handle.Engine)
 		}
 		if err != nil {
+			if opts.superseding() {
+				return fmt.Errorf("submit job %q in tenant %q (no cancellation was attempted): %w", jobID, opts.TenantID, err)
+			}
 			return closeHandle(fmt.Errorf("submit job: %w", err))
 		}
 
@@ -270,6 +282,11 @@ func Run(ctx context.Context, opts Options) error {
 			TenantID: jobKey.TenantID,
 			JobID:    jobKey.JobID,
 			Recipe:   recipeName,
+		}
+		if opts.superseding() {
+			outcome, supersedeErr := supersedeAfterSubmit(ctx, handle, jobKey.Key(), opts.Supersede, oldFinished)
+			result.Supersession = &outcome
+			return errors.Join(writeSubmitResult(opts, result), supersedeErr)
 		}
 		return closeHandle(writeSubmitResult(opts, result))
 	}(); err != nil {
@@ -299,6 +316,9 @@ func writeSubmitResult(opts Options, result submitResult) error {
 		return json.NewEncoder(opts.Stdout).Encode(result)
 	}
 	_, err := fmt.Fprintf(opts.Stdout, "submitted job tenant=%s job_id=%s recipe=%s\n", result.TenantID, result.JobID, result.Recipe)
+	if err == nil && result.Supersession != nil && result.Supersession.message != "" {
+		_, err = fmt.Fprintln(opts.Stdout, result.Supersession.message)
+	}
 	return err
 }
 

@@ -34,6 +34,12 @@ Broker-only submission needs no direct JobDB configuration and records the
 running job as the formal parent. Optional direct configuration must use the
 current tenant; --run also needs a direct JobDB target.
 
+--supersede OLD submits NEW, then attempts to cancel the exact OLD job if
+still active, with a reason naming NEW. Requires authenticated remote JobDB.
+It cannot be combined with --embed, task/broker submission, --run,
+--request-file, or --replay. A failure after submission still reports NEW;
+submission and cancellation are not atomic.
+
 Submission returns immediately. Every --wait-job, --wait-job-success
 and --wait-until requirement must clear before execution. Completion includes
 failure and cancellation; success waits do not. Each wait targets its exact job; replacements have independent outcomes. Local date/clock times
@@ -50,6 +56,10 @@ need another worker. A runner timeout leaves the durable submission pending.`,
 			runOpts.PromptSet = false
 			runOpts.PromptFileSet = cmd.Flags().Changed("prompt-file")
 			runOpts.TitleSet = cmd.Flags().Changed("title")
+			runOpts.SupersedeSet = cmd.Flags().Changed("supersede")
+			runOpts.JobIDSet = cmd.Flags().Changed("job-id")
+			runOpts.RequestFileSet = cmd.Flags().Changed("request-file")
+			runOpts.ReplayFileSet = cmd.Flags().Changed("replay")
 			runOpts.SubmitterDependencySet = cmd.Flags().Changed("submitter-dependency")
 			if useEmbed {
 				runOpts.JobDBURI = defaults.EmbedURL
@@ -65,6 +75,7 @@ need another worker. A runner timeout leaves the durable submission pending.`,
 	flags := cmd.Flags()
 	opts.AddWaitFlags(flags)
 	flags.StringVar(&opts.JobID, "job-id", "", "Explicit destination job ID")
+	flags.StringVar(&opts.Supersede, "supersede", "", "After submitting, link-cancel this exact older job if still active (authenticated remote only)")
 	flags.StringVar(&opts.RequestFile, "request-file", "", "Retain a resolved ordinary request before publication")
 	flags.StringVar(&opts.ReplayFile, "replay", "", "Replay a retained request unchanged after an ambiguous result")
 	executionflags.AddRequirementFlags(flags, &opts.ExecutionRequirements)

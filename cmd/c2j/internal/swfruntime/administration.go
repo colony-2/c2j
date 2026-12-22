@@ -26,12 +26,37 @@ type SecretAdmin interface {
 
 type bearerTransport struct{ token string }
 
-func (t bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	c := r.Clone(r.Context())
+func (t bearerTransport) RoundTrip(original *http.Request) (*http.Response, error) {
+	request := original.Clone(original.Context())
 	if t.token != "" {
-		c.Header.Set("Authorization", "Bearer "+t.token)
+		request.Header.Set("Authorization", "Bearer "+t.token)
 	}
-	return http.DefaultTransport.RoundTrip(c)
+	var observed *linkedCancelResponse
+	var capability *supersessionCapabilityResponse
+	if request.Method == http.MethodPost {
+		observed, _ = request.Context().Value(linkedCancelKey{}).(*linkedCancelResponse)
+		if observed != nil {
+			request.GetBody = nil
+			observed.attempted = true
+		}
+	} else if request.Method == http.MethodGet && request.URL.Path == "/v1/capabilities/job-supersession" {
+		if operation, ok := request.Context().Value(linkedCancelKey{}).(*linkedCancelResponse); ok {
+			capability = operation.capability
+		}
+	}
+	response, err := http.DefaultTransport.RoundTrip(request)
+	if err == nil && observed != nil {
+		observed.status = response.StatusCode
+		response.Body = &cancelResponseBody{ReadCloser: response.Body, observed: observed}
+	}
+	if err == nil && capability != nil {
+		capability.status = response.StatusCode
+		capability.json = strings.Contains(response.Header.Get("Content-Type"), "json")
+		if capability.status == http.StatusOK && capability.json {
+			response.Body = &supersessionCapabilityBody{ReadCloser: response.Body, observed: capability}
+		}
+	}
+	return response, err
 }
 func newHTTPClient() *http.Client {
 	return &http.Client{Timeout: defaultHTTPTimeout, Transport: bearerTransport{os.Getenv("JOBDB_BEARER_TOKEN")}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

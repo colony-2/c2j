@@ -13,25 +13,29 @@ import (
 type JobDBTarget = jobdbtarget.Target
 
 func ResolveJobDBTarget(ctx context.Context, workingDir string, explicit string) (JobDBTarget, error) {
-	return resolveJobDBTarget(ctx, workingDir, explicit, jobdbtarget.Parse)
+	return resolveJobDBTarget(ctx, workingDir, explicit, jobdbtarget.Parse, (*configpkg.ProjectConfig).JobDBURI)
+}
+
+func ResolveExactJobDBTarget(ctx context.Context, workingDir string, explicit string) (JobDBTarget, error) {
+	return resolveJobDBTarget(ctx, workingDir, explicit, jobdbtarget.ParseExactTenant, (*configpkg.ProjectConfig).ExactJobDBURI)
 }
 
 func ResolveProjectCatalogTarget(ctx context.Context, workingDir string, explicit string) (JobDBTarget, error) {
-	return resolveJobDBTarget(ctx, workingDir, explicit, jobdbtarget.ParseCatalog)
+	return resolveJobDBTarget(ctx, workingDir, explicit, jobdbtarget.ParseCatalog, (*configpkg.ProjectConfig).JobDBURI)
 }
 
-func resolveJobDBTarget(ctx context.Context, workingDir, explicit string, parse func(string) (JobDBTarget, error)) (JobDBTarget, error) {
-	raw := strings.TrimSpace(explicit)
-	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv(JobDBEnv))
+func resolveJobDBTarget(ctx context.Context, workingDir, explicit string, parse func(string) (JobDBTarget, error), configURI func(*configpkg.ProjectConfig, context.Context) (string, error)) (JobDBTarget, error) {
+	raw := explicit
+	if strings.TrimSpace(raw) == "" {
+		raw = os.Getenv(JobDBEnv)
 	}
-	if raw == "" {
+	if strings.TrimSpace(raw) == "" {
 		cfg, err := loadProjectConfig(workingDir)
 		if err != nil {
 			return JobDBTarget{}, err
 		}
 		if cfg != nil {
-			raw, err = cfg.JobDBURI(ctx)
+			raw, err = configURI(cfg, ctx)
 			if err != nil {
 				return JobDBTarget{}, err
 			}

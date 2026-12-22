@@ -52,7 +52,7 @@ func openInspection(ctx context.Context, uri string) (jobinspect.API, func(), st
 func newJobCmd() *cobra.Command {
 	var uri string
 	var embed, jsonOutput bool
-	root := &cobra.Command{Use: "job", Short: "Inspect jobs and clear crash concern", Long: `Inspect persisted jobs and recover jobs blocked by crash concern.
+	root := &cobra.Command{Use: "job", Short: "Inspect, supersede, and recover jobs", Long: `Inspect persisted jobs, link them to successors, and recover jobs blocked by crash concern.
 
 Start with 'c2j job log JOB'. Copy a task ID from that log to read its output,
 download an artifact, or export the cumulative workspace at that point.
@@ -60,6 +60,8 @@ Inside a task, JOB may be 'self'; reads follow JobDB permissions for the selecte
 Use 'c2j job clear-crash-concern JOB' with operator credentials to restore
 scheduling eligibility after repeated worker crashes.
 Use 'c2j job dag JOB' to see recorded submission parents and descendants.
+Use 'c2j job cancel OLD --superseded-by NEW' to cancel OLD and confirm its
+link to an existing successor on a supported remote.
 
 Example:
   c2j job dag JOB --json
@@ -75,6 +77,7 @@ Use 'git -C CHECKOUT diff refs/c2j/base HEAD' to review cumulative changes.`}
 	root.AddCommand(newJobInputsCmd())
 	root.AddCommand(newJobDependencyCmd(&uri, &embed))
 	root.AddCommand(newJobLabelsCmd(&uri, &embed, &jsonOutput))
+	root.AddCommand(newJobCancelCmd(&uri, &embed, &jsonOutput))
 	root.AddCommand(newClearCrashConcernCmd(&uri, &embed, &jsonOutput))
 	root.AddCommand(newJobChangesCommands(&uri, &embed, &jsonOutput, openInspection)...)
 	root.AddCommand(newJobMetricsCmd(&uri, &embed, &jsonOutput, openInspection))

@@ -15,18 +15,25 @@ type Target struct {
 }
 
 func Parse(raw string) (Target, error) {
-	return parse(raw, false)
+	return parse(raw, false, false)
+}
+
+func ParseExactTenant(raw string) (Target, error) {
+	return parse(raw, false, true)
 }
 
 func ParseCatalog(raw string) (Target, error) {
-	target, err := parse(raw, true)
+	target, err := parse(raw, true, false)
 	target.TenantID = ""
 	return target, err
 }
 
-func parse(raw string, catalog bool) (Target, error) {
+func parse(raw string, catalog, exactTenant bool) (Target, error) {
 	// Rejected URIs may contain credentials, including in malformed URL text.
 	// Describe the violated rule without echoing raw input or URL parser errors.
+	if exactTenant && raw != strings.TrimSpace(raw) {
+		return Target{}, fmt.Errorf("linked cancellation requires a JobDB URI without surrounding whitespace")
+	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return Target{}, nil
@@ -43,7 +50,7 @@ func parse(raw string, catalog bool) (Target, error) {
 		if catalog && parsed.ForceQuery {
 			return Target{}, fmt.Errorf("remote JobDB URI must not include query or fragment")
 		}
-		return parseRemoteJobDBURI(parsed, catalog)
+		return parseRemoteJobDBURI(parsed, catalog, exactTenant)
 	default:
 		return Target{}, fmt.Errorf("unsupported JobDB URI scheme: use http, https, or embed")
 	}
@@ -74,7 +81,7 @@ func parseEmbeddedJobDBURI(parsed *url.URL) (Target, error) {
 	}, nil
 }
 
-func parseRemoteJobDBURI(parsed *url.URL, catalog bool) (Target, error) {
+func parseRemoteJobDBURI(parsed *url.URL, catalog, exactTenant bool) (Target, error) {
 	if parsed.Host == "" {
 		return Target{}, fmt.Errorf("remote JobDB URI requires a host")
 	}
@@ -100,6 +107,9 @@ func parseRemoteJobDBURI(parsed *url.URL, catalog bool) (Target, error) {
 	tenantID, err := url.PathUnescape(tenantPath)
 	if err != nil {
 		return Target{}, fmt.Errorf("decode JobDB tenant path: %w", err)
+	}
+	if exactTenant && tenantID != strings.TrimSpace(tenantID) {
+		return Target{}, fmt.Errorf("linked cancellation requires an exact tenant ID without surrounding whitespace")
 	}
 	tenantID = strings.TrimSpace(tenantID)
 	if tenantID == "" {

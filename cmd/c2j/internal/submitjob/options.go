@@ -25,8 +25,13 @@ type Options struct {
 	Location              *time.Location
 	GoalID                string
 	JobID                 string
+	JobIDSet              bool
+	Supersede             string
+	SupersedeSet          bool
 	RequestFile           string
+	RequestFileSet        bool
 	ReplayFile            string
+	ReplayFileSet         bool
 	ExecutionRequirements execution.Requirements
 	ExecutionFlags        executionflags.Options
 	JobDBURI              string
@@ -66,6 +71,11 @@ type Options struct {
 }
 
 func (o *Options) Complete(ctx context.Context) error {
+	if o.superseding() {
+		if err := o.completeSupersession(); err != nil {
+			return err
+		}
+	}
 	if _, err := executioncatalog.RequiredFromEnv(); err != nil {
 		return err
 	}
