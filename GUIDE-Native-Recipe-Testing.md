@@ -1072,7 +1072,7 @@ runtime:
           occurrence: 1
       after_all: [worker-stopped]
       fault: response_output
-      expect_error: {kind: input_not_pending}
+      expect_error: {kind: storage, contains: c2j response persistence fault}
 ```
 
 This fragment needs a containing scenario. The complete

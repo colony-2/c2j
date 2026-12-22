@@ -29,9 +29,10 @@ func newConfigCmd() *cobra.Command {
 	return c
 }
 func newSecretCmd() *cobra.Command {
-	c := &cobra.Command{Use: "secret", Short: "Read authorized execution secrets"}
+	c := &cobra.Command{Use: "secret", Short: "Read execution secrets or manage tenant secrets and cell overrides"}
 	c.AddCommand(newExecutionGet("secret"))
 	c.AddCommand(&cobra.Command{Use: "git-credential get|store|erase", Short: "Git credential protocol adapter", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error { return runCredentialHelper(cmd, args[0]) }})
+	c.AddCommand(newSecretAdminCmd("list"), newSecretAdminCmd("set"), newSecretAdminCmd("remove"))
 	return c
 }
 func newExecutionGet(kind string) *cobra.Command {

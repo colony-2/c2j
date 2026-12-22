@@ -68,7 +68,7 @@ func timedEAGAINGateEvidence(t *testing.T, mode string) []byte {
 		build = strings.Repeat("3", 40)
 	}
 	if mode != "missing_provenance" {
-		pin := "c3d4816850a05e5ab0da1021e8f020152ecfbf4c"
+		pin := "ebbc1121406f8bc580919b46edac0e7b7117577c"
 		if mode == "wrong_jobdb_provenance" {
 			pin = strings.Repeat("4", 40)
 		}
@@ -105,7 +105,7 @@ func TestVerifyHookTimedEAGAINEvidenceGuard(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "events.jsonl")
 			require.NoError(t, os.WriteFile(path, timedEAGAINGateEvidence(t, mode), 0600))
-			jobdb := "github.com/colony-2/jobdb v0.0.99-0.20261202035718-c3d4816850a0"
+			jobdb := "github.com/colony-2/jobdb v0.0.99-0.20261217045735-ebbc1121406f"
 			if mode == "different_jobdb" {
 				jobdb += " => ../jobdb"
 			}

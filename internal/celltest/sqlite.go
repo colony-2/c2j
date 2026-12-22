@@ -24,8 +24,9 @@ func RetireSQLiteFixture(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	if report.CommittedFormat != 16 {
-		return fmt.Errorf("test fixture did not reach SQLite format 16: %d", report.CommittedFormat)
+	const pinnedFormat = 17
+	if report.CommittedFormat != pinnedFormat {
+		return fmt.Errorf("test fixture did not reach SQLite format %d: %d", pinnedFormat, report.CommittedFormat)
 	}
 	return nil
 }

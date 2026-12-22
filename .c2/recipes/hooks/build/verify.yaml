@@ -498,8 +498,8 @@ state:
                               exit 1
                             fi
                             C2J_TIMED_EAGAIN_JOBDB=$(go list -mod=readonly -m github.com/colony-2/jobdb)
-                            if [ "$C2J_TIMED_EAGAIN_JOBDB" != 'github.com/colony-2/jobdb v0.0.99-0.20261202035718-c3d4816850a0' ]; then
-                              printf 'Timed EAGAIN acceptance requires the agreed JobDB revision c3d4816850a05e5ab0da1021e8f020152ecfbf4c; the checkout resolves %s. The SQLite suite was not run.\n' \
+                            if [ "$C2J_TIMED_EAGAIN_JOBDB" != 'github.com/colony-2/jobdb v0.0.99-0.20261217045735-ebbc1121406f' ]; then
+                              printf 'Timed EAGAIN acceptance requires the agreed JobDB revision ebbc1121406f8bc580919b46edac0e7b7117577c; the checkout resolves %s. The SQLite suite was not run.\n' \
                                 "$C2J_TIMED_EAGAIN_JOBDB" >&2
                               exit 1
                             fi
@@ -537,9 +537,9 @@ state:
                             const pkgActions = events.filter(e => e.Package === pkg && !e.Test && ['start', 'pass', 'fail', 'skip'].includes(e.Action)).map(e => e.Action);
                             if (pkgActions.join(',') !== 'start,pass') throw new Error('Timed EAGAIN acceptance needs package success');
                             const candidate = process.env.C2J_TIMED_EAGAIN_CANDIDATE;
-                            const jobdb = 'c3d4816850a05e5ab0da1021e8f020152ecfbf4c';
+                            const jobdb = 'ebbc1121406f8bc580919b46edac0e7b7117577c';
                             if (!/^[a-f0-9]{40}$/.test(candidate) ||
-                                process.env.C2J_TIMED_EAGAIN_JOBDB !== 'github.com/colony-2/jobdb v0.0.99-0.20261202035718-c3d4816850a0') {
+                                process.env.C2J_TIMED_EAGAIN_JOBDB !== 'github.com/colony-2/jobdb v0.0.99-0.20261217045735-ebbc1121406f') {
                               throw new Error('Timed EAGAIN acceptance needs the exact c2j candidate and approved JobDB');
                             }
                             const provenance = cases.filter(e => e.Test === suite && e.Action === 'output' && e.Output?.includes('timed-eagain provenance '));

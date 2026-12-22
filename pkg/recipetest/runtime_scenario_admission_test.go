@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/colony-2/c2j/internal/celltest"
@@ -95,6 +96,69 @@ func TestScenarioTargetedAdmissionNeverLeasesHeldReceiver(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, successor, "retired hold must not cover later generations")
 	successor.StopKeepAlive()
+}
+
+type emptyAdmissionRuntime struct {
+	caseRuntime
+	passes []time.Time
+}
+
+func (runtime *emptyAdmissionRuntime) ListJobs(context.Context, jobdb.ListJobsRequest) (jobdb.ListJobsResponse, error) {
+	runtime.passes = append(runtime.passes, time.Now())
+	return jobdb.ListJobsResponse{}, nil
+}
+
+func TestScenarioAdmissionPollingPacing(t *testing.T) {
+	for _, name := range []string{"no deadline", "expired deadline", "backoff and cap", "cancel while waiting"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				fixture := &runtimeFixture{}
+				backend := &emptyAdmissionRuntime{}
+				runtime := scenarioRuntime{backend, fixture}
+				request := jobdb.PollWorkRequest{TenantId: "pacing", Routes: []jobdb.Route{{JobType: "probe"}}}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				wantPasses := []time.Duration{0}
+				var wantErr error
+				var lockAvailable bool
+				switch name {
+				case "expired deadline":
+					deadline := start.Add(-time.Millisecond)
+					request.LongPollUntil = &deadline
+				case "backoff and cap":
+					deadline := start.Add(1325 * time.Millisecond)
+					request.LongPollUntil = &deadline
+					for _, millis := range []time.Duration{50, 150, 350, 750, 1250, 1325} {
+						wantPasses = append(wantPasses, millis*time.Millisecond)
+					}
+				case "cancel while waiting":
+					deadline := start.Add(time.Second)
+					request.LongPollUntil = &deadline
+					wantErr = context.Canceled
+					time.AfterFunc(25*time.Millisecond, func() {
+						lockAvailable = fixture.nativeMu.TryLock()
+						if lockAvailable {
+							fixture.nativeMu.Unlock()
+						}
+						cancel()
+					})
+				}
+				leases, err := runtime.PollWork(ctx, request)
+				if wantErr != nil {
+					require.ErrorIs(t, err, wantErr)
+					require.True(t, lockAvailable, "must not hold nativeMu while waiting")
+				} else {
+					require.NoError(t, err)
+				}
+				require.Empty(t, leases)
+				require.Len(t, backend.passes, len(wantPasses))
+				for index, pass := range backend.passes {
+					require.Equal(t, wantPasses[index], pass.Sub(start))
+				}
+			})
+		})
+	}
 }
 
 // Force a page boundary without creating hundreds of unrelated native jobs.

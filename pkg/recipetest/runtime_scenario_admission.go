@@ -69,7 +69,11 @@ func (r scenarioRuntime) PollWork(ctx context.Context, q jobdb.PollWorkRequest) 
 	if limit <= 0 {
 		limit = 1
 	}
+	backoff := 50 * time.Millisecond
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		r.f.nativeMu.Lock()
 		out, err := r.pollPass(ctx, q, limit)
 		r.f.nativeMu.Unlock()
@@ -79,11 +83,15 @@ func (r scenarioRuntime) PollWork(ctx context.Context, q jobdb.PollWorkRequest) 
 			}
 			out = nil
 		}
-		if err != nil || len(out) > 0 || q.LongPollUntil == nil || !time.Now().Before(*q.LongPollUntil) {
+		if err != nil || len(out) > 0 || q.LongPollUntil == nil {
 			return out, err
 		}
-		delay := min(10*time.Millisecond, time.Until(*q.LongPollUntil))
-		timer := time.NewTimer(delay)
+		remaining := time.Until(*q.LongPollUntil)
+		if remaining <= 0 {
+			return out, nil
+		}
+		timer := time.NewTimer(min(backoff, remaining))
+		backoff = min(2*backoff, 500*time.Millisecond)
 		select {
 		case <-ctx.Done():
 			timer.Stop()

@@ -375,7 +375,7 @@ fi
 			cmd.Env = append(cmd.Env, "VERIFY_CLEANUP="+node.Inputs["env"].(map[string]any)["VERIFY_CLEANUP"].(string))
 			cmd.Env = append(cmd.Env, "HISTORY_GATE_EVENTS="+historyEvents, "CATALOG_GATE_EVENTS="+catalogEvents, "CLONE_GATE_EVENTS="+cloneEvents)
 			cmd.Env = append(cmd.Env, "TIMED_EAGAIN_EVENTS="+timedEvents, "C2J_TIMED_EAGAIN_CANDIDATE="+timedGateCandidate)
-			jobdbModule := "github.com/colony-2/jobdb v0.0.99-0.20261202035718-c3d4816850a0"
+			jobdbModule := "github.com/colony-2/jobdb v0.0.99-0.20261217045735-ebbc1121406f"
 			if fixture.unexpectedTimedJobDB {
 				jobdbModule = "github.com/colony-2/jobdb v0.0.99-0.20261129203331-fe46fe5432a1"
 			}

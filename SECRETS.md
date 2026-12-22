@@ -20,7 +20,54 @@ sequence:
 Only whole-value references are supported. Do not interpolate secrets into `run`,
 paths, conditions, IDs, outputs, or CEL/Go-template transformations. Secret names
 use letters, digits, underscores and hyphens, start with a letter or underscore,
-and are at most 256 characters. There is no secret enumeration or dynamic lookup.
+and are at most 256 characters. Recipes cannot enumerate secrets or look them up dynamically.
+
+## Manage tenant secrets and cell overrides
+
+The CLI selects the JobDB project from `--jobdb`, then `C2J_JOBDB`, then
+`.c2/config.yaml`. It sends `JOBDB_BEARER_TOKEN` when configured.
+
+Omit `--cell` to manage the tenant's development secret store through JobDB's
+existing administration API. Use a trusted JobDB administration listener;
+tenant inventory is available only when the server enables it. Tenant `list`
+returns a JSON array of names, never values. `set` and `remove` print a
+confirmation. Tenant writes do not support `--if-match` or `--if-absent`.
+
+```sh
+c2j secret list
+c2j secret set signing-key --value-file ./key.txt
+c2j secret remove signing-key
+```
+
+Pass `--cell` to manage only explicit overrides for an active cell. The name or
+retained alias is resolved to the immutable ID in the selected project. JobDB
+must verify the caller and grant inventory access for `list` or edit access
+for `set` and `remove`. An empty or invalid `--cell` is an error, not a tenant
+request.
+
+```sh
+c2j secret list --cell payments
+c2j secret set signing-key --cell payments --value-file ./key.txt --if-absent
+c2j secret set signing-key --cell payments --value-file - --if-match "$prior_revision" < ./new-key.txt
+c2j secret remove signing-key --cell payments --if-match "$new_revision"
+```
+
+List and set return JSON metadata (`projectId`, `cellId`, `name`, `revision`),
+never values or inherited project defaults. Remove prints a confirmation.
+Set preserves UTF-8 bytes, including trailing newlines, and refuses to read
+from an interactive terminal. Use `--if-absent` to create only if the override
+does not exist. For set or remove, pass the unquoted `revision` from the JSON
+as `--if-match` to avoid overwriting someone else's change. With no condition,
+the mutation is unconditional. A denied, unavailable, or unsupported request
+does not fall back to a project write.
+
+Go integrations can use [pkg/cellsecret](pkg/cellsecret/client.go). Pass an
+authenticated JobDB `CellSecretAdmin` to `cellsecret.New`, then call `List`,
+`Set`, or `Remove` with the request context, project ID, and immutable cell ID.
+The API does not look up names or grant access. Use
+`errors.Is(err, jobdb.ErrCellSecretPreconditionFailed)` to detect stale revisions
+and create-only conflicts. Existing execution reads (`c2j secret get`) still
+require an execution scope and use the runtime's normal secret resolution.
 
 ## Inputs and forwarding
 

@@ -125,18 +125,30 @@ func TestPinnedJobConfigPublicationFailure(t *testing.T) {
 	leases, err := rt.PollWork(ctx, jobdb.PollWorkRequest{TenantId: tenant, WorkerID: "reader", Routes: []jobdb.Route{{JobType: jobType}}, Limit: 1, LeaseDuration: time.Minute})
 	require.NoError(t, err)
 	require.Empty(t, leases)
+	var retained int
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM jobdb_chapter_chapters
+		WHERE anthology_id = ? AND story_id = ?`, key.TenantId, key.JobId).Scan(&retained)
+	require.NoError(t, err)
+	require.Zero(t, retained, "failed publication must roll back chapter zero")
 
 	_, err = db.ExecContext(ctx, `DROP TRIGGER reject_publication`)
 	require.NoError(t, err)
 	changed := startRequest(request.Job.JobID)
-	changed.Job.Data = jobdb.NewTaskDataOrPanic(map[string]any{"ordinaryInput": "different"})
-	_, err = rt.SubmitJob(ctx, changed)
-	require.ErrorIs(t, err, jobdb.ErrExistingJobMismatch, "the failed publication left a staged start chapter")
-	handle, err := rt.SubmitJob(ctx, request)
+	const changedData = `{"ordinaryInput":"different"}`
+	changed.Job.Data = jobdb.NewTaskDataOrPanic(json.RawMessage(changedData))
+	handle, err := rt.SubmitJob(ctx, changed)
 	require.NoError(t, err)
 	require.Equal(t, key, handle.JobKey)
-	require.Len(t, chapters(t, ctx, rt, key), 1)
-	t.Log("scheduler publication failure left no claimable job but retained chapter zero; only an exact retry reconciled the staged bytes")
+	history := chapters(t, ctx, rt, key)
+	require.Len(t, history, 1)
+	require.JSONEq(t, changedData, string(history[0].Body.(jobdb.JobStartChapter).Input.Data))
+	retry, err := rt.SubmitJob(ctx, changed)
+	require.NoError(t, err)
+	require.Equal(t, key, retry.JobKey)
+	_, err = rt.SubmitJob(ctx, request)
+	require.ErrorIs(t, err, jobdb.ErrExistingJobMismatch)
+	require.Equal(t, history, chapters(t, ctx, rt, key))
+	t.Log("failed publication rolled back the job and start chapter; after publication, only an exact retry reconciled")
 }
 
 func TestPinnedJobConfigChapterAppend(t *testing.T) {

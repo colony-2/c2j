@@ -98,11 +98,7 @@ outputs:
 	switch stage {
 	case "claim", "response_output", "settlement":
 		response.Submission.Fault = stage
-		kind := "storage"
-		if stage == "response_output" {
-			kind = "input_not_pending"
-		}
-		response.Submission.ExpectError = &ResponseExpectedError{Kind: kind}
+		response.Submission.ExpectError = &ResponseExpectedError{Kind: "storage", Contains: "c2j response persistence fault"}
 		c.Runtime.Responses[0] = response
 	case "healthy":
 	default:

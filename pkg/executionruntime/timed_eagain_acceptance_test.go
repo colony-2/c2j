@@ -38,8 +38,8 @@ import (
 )
 
 const (
-	timedAcceptanceJobDB  = "c3d4816850a05e5ab0da1021e8f020152ecfbf4c"
-	timedAcceptanceModule = "github.com/colony-2/jobdb v0.0.99-0.20261202035718-c3d4816850a0"
+	timedAcceptanceJobDB  = "ebbc1121406f8bc580919b46edac0e7b7117577c"
+	timedAcceptanceModule = "github.com/colony-2/jobdb v0.0.99-0.20261217045735-ebbc1121406f"
 	timedFixtureSelector  = "./ops/timed"
 )
 

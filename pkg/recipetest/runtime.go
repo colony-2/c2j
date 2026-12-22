@@ -448,11 +448,7 @@ func runRuntimeCase(parent context.Context, opts HarnessOptions, tenant string, 
 		}
 	}
 	f.finishIncludeMocks(&result)
-	for i := range f.c.Runtime.Responses {
-		if !f.responses[i] {
-			markFailure(&result, "response_unused", fmt.Sprintf("required input response %d was not used", i))
-		}
-	}
+	f.finishResponses(&result)
 	result.Evaluations, failed = runRecipeTestEvaluations(req.Case.Evaluations, result.Outputs, artifacts, req.Execution.EvaluationMode)
 	if failed {
 		markFailure(&result, "evaluation_failure", "evaluation failed")

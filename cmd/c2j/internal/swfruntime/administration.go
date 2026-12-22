@@ -6,9 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 )
 
 // SecretAdmin is JobDB's development secret-store administration capability.
@@ -31,9 +37,55 @@ func newHTTPClient() *http.Client {
 	return &http.Client{Timeout: defaultHTTPTimeout, Transport: bearerTransport{os.Getenv("JOBDB_BEARER_TOKEN")}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
+// OpenCellSecretRemote connects to JobDB for cell lookup and protected secret administration.
+func OpenCellSecretRemote(serverURL string) (*remote.Runtime, error) {
+	return remote.New(serverURL, newHTTPClient())
+}
+
 type remoteSecretAdmin struct {
 	client *http.Client
 	base   string
+}
+
+func OpenTenantSecretAdmin(serverURL string) *remoteSecretAdmin {
+	return &remoteSecretAdmin{client: newHTTPClient(), base: strings.TrimRight(serverURL, "/")}
+}
+
+func (admin *remoteSecretAdmin) ListDevSecretNames(ctx context.Context, tenant string) ([]string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, admin.endpoint(tenant, "list"), nil)
+	if err != nil {
+		return nil, errors.New("invalid secret administration request")
+	}
+	response, err := admin.client.Do(request)
+	if err != nil {
+		return nil, errors.New("secret administration unavailable")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("secret inventory failed (HTTP %d); this server must expose JobDB's tenant secret inventory on a trusted listener", response.StatusCode)
+	}
+	limit := jobdb.SecretLimits{}.WithDefaults().MaxResponseBytes
+	raw, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return nil, errors.New("could not read tenant secret inventory")
+	}
+	if int64(len(raw)) > limit {
+		return nil, jobdb.ErrSecretRequestTooLarge
+	}
+	var names []string
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &names) != nil || names == nil {
+		return nil, errors.New("invalid tenant secret inventory response")
+	}
+	for index, name := range names {
+		if name == "" || (index > 0 && names[index-1] >= name) {
+			return nil, errors.New("invalid tenant secret inventory response")
+		}
+	}
+	return names, nil
+}
+
+func (admin *remoteSecretAdmin) endpoint(tenant, operation string) string {
+	return admin.base + "/dev/v1/tenants/" + url.PathEscape(tenant) + "/secrets/" + operation
 }
 
 func (a *remoteSecretAdmin) SetDevSecret(ctx context.Context, tenant, name, value string) error {
@@ -48,7 +100,7 @@ func (a *remoteSecretAdmin) secret(ctx context.Context, tenant, op, name, value 
 		body["value"] = value
 	}
 	raw, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base+"/dev/v1/tenants/"+url.PathEscape(tenant)+"/secrets/"+op, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.endpoint(tenant, op), bytes.NewReader(raw))
 	if err != nil {
 		return errors.New("invalid secret administration request")
 	}

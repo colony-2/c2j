@@ -3,6 +3,7 @@ package recipetest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,13 +67,32 @@ func (f *runtimeFixture) awaitChild(ctx context.Context, key jobdb.JobKey, paren
 	}
 }
 
+func (f *runtimeFixture) finishResponses(result *CaseRunResult) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for index, response := range f.c.Runtime.Responses {
+		if f.responses[index] {
+			continue
+		}
+		details := []string{fmt.Sprintf("required input response %d was not used", index)}
+		if gate := response.AfterCall; gate != nil && f.gateCounts[index] < gate.Occurrence {
+			details = append(details, f.unresolvedGate(index, gate))
+		}
+		markFailure(result, "response_unused", strings.Join(f.appendUnfinishedChildren(details), "; "))
+	}
+}
+
+func (f *runtimeFixture) unresolvedGate(index int, gate *AfterCall) string {
+	return fmt.Sprintf("unresolved response %d after_call node_path=%q cell=%q occurrence=%d entries=%d", index, gate.NodePath, gate.Cell, gate.Occurrence, f.gateCounts[index])
+}
+
 func (f *runtimeFixture) unresolved(err error) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	details := []string{err.Error()}
 	for i, response := range f.c.Runtime.Responses {
 		if gate := response.AfterCall; gate != nil && !f.responses[i] {
-			details = append(details, fmt.Sprintf("unresolved response %d after_call node_path=%q cell=%q occurrence=%d entries=%d", i, gate.NodePath, gate.Cell, gate.Occurrence, f.gateCounts[i]))
+			details = append(details, f.unresolvedGate(i, gate))
 		}
 	}
 	if f.scenario != nil {
@@ -92,8 +112,14 @@ func (f *runtimeFixture) unresolved(err error) string {
 			}
 		}
 	}
+	return strings.Join(f.appendUnfinishedChildren(details), "; ")
+}
+
+func (f *runtimeFixture) appendUnfinishedChildren(details []string) []string {
+	start := len(details)
 	for id := range f.waiting {
 		details = append(details, "unfinished child "+id)
 	}
-	return strings.Join(details, "; ")
+	slices.Sort(details[start:])
+	return details
 }

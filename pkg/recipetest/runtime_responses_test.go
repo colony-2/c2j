@@ -9,6 +9,53 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestResponseSubmissionUnusedGateDiagnostic(t *testing.T) {
+	gate := &AfterCall{NodePath: "parent/unreachable", Cell: "root", Occurrence: 2}
+	const unused = "required input response 0 was not used"
+	const unmet = unused + `; unresolved response 0 after_call node_path="parent/unreachable" cell="root" occurrence=2 entries=1`
+	const childID = "observed-child"
+	for _, scenario := range []struct {
+		name     string
+		gate     *AfterCall
+		entries  int
+		used     bool
+		waiting  bool
+		earlier  bool
+		status   string
+		category string
+		reason   string
+	}{
+		{name: "matched deadline with observed child", gate: gate, entries: 1, waiting: true, status: "failed", category: "response_unused", reason: unmet + "; unfinished child " + childID},
+		{name: "matched deadline without observed child", gate: gate, entries: 1, status: "failed", category: "response_unused", reason: unmet},
+		{name: "eligible", gate: gate, entries: 2, status: "failed", category: "response_unused", reason: unused},
+		{name: "ungated", status: "failed", category: "response_unused", reason: unused},
+		{name: "earlier failure with observed child", gate: gate, waiting: true, earlier: true, status: "failed", category: "control_failure", reason: "earlier failure"},
+		{name: "used", gate: gate, entries: 2, used: true, status: "passed"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			fixture := runtimeFixture{
+				c:          Case{Runtime: &RuntimeCase{Responses: []InputFixture{{AfterCall: scenario.gate}}}},
+				responses:  map[int]bool{0: scenario.used},
+				gateCounts: map[int]int{0: scenario.entries},
+			}
+			if scenario.waiting {
+				fixture.waiting = map[string]bool{childID: true}
+			}
+			result := CaseRunResult{Status: "failed", FailureReason: "context deadline exceeded"}
+			applyExpectedError(&result, "deadline")
+			require.Equal(t, "passed", result.Status)
+			require.Empty(t, result.FailureReason)
+			if scenario.earlier {
+				markFailure(&result, "control_failure", "earlier failure")
+			}
+			fixture.finishResponses(&result)
+			require.Equal(t, scenario.status, result.Status)
+			require.Equal(t, scenario.category, result.FailureCategory)
+			require.Equal(t, scenario.reason, result.FailureReason)
+		})
+	}
+}
+
 func TestRuntimeNativeResponses(t *testing.T) {
 	withRegisteredCoreOps(t, inputop.GetOp())
 	for _, structured := range []bool{false, true} {

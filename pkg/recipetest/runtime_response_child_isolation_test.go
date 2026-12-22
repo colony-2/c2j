@@ -255,7 +255,7 @@ func TestResponsePersistenceLateChildLegacyIsolation(t *testing.T) {
 						}
 						childID, requestID = pending[0].Id, form.RequestID
 						return true
-					}, 10*time.Second, 10*time.Millisecond)
+					}, 10*time.Second, 100*time.Millisecond)
 				}
 				// Deterministically pause the controller after its binding snapshot:
 				// workers publish a real child wait before any further controller pass.
@@ -340,7 +340,7 @@ func TestResponsePersistenceLateChildLegacyIsolation(t *testing.T) {
 				require.Eventually(t, func() bool {
 					info, err := f.ctl.InspectJob(ctx, jobdb.JobKey{TenantId: "late-child", JobId: childID})
 					return err == nil && info.Status == "completed"
-				}, 10*time.Second, 10*time.Millisecond)
+				}, 10*time.Second, 100*time.Millisecond)
 				require.NoError(t, f.stopSession(ctx, session))
 				require.Len(t, f.report.Reviews, 2)
 				require.Equal(t, "legacy-human", f.report.Reviews[1].Receipt.Actor.ID)
