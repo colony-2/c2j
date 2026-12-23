@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 
+	packages "github.com/colony-2/c2j-packages"
 	"github.com/colony-2/c2j/pkg/cel"
 	"github.com/colony-2/c2j/pkg/ops"
 	"github.com/colony-2/c2j/pkg/permissions"
@@ -411,6 +412,7 @@ type InlineInclusionMetadata struct {
 	TrustedSource      bool                    `yaml:"trusted_source,omitempty" json:"trusted_source,omitempty"`
 	PermissionBoundary bool                    `yaml:"permission_boundary,omitempty" json:"permission_boundary,omitempty"`
 	Execution          *execution.Requirements `yaml:"execution,omitempty" json:"execution,omitempty"`
+	LiteralPackages    *packages.Declaration   `yaml:"literal_packages,omitempty" json:"literal_packages,omitempty"`
 	CallsitePath       string                  `yaml:"callsite_path,omitempty" json:"callsite_path,omitempty"`
 	RecipeID           string                  `yaml:"recipe_id,omitempty" json:"recipe_id,omitempty"`
 	RecipeVersion      string                  `yaml:"recipe_version,omitempty" json:"recipe_version,omitempty"`

@@ -1,22 +1,30 @@
 package execution
 
-import (
-	"fmt"
-	"strings"
-)
+import packages "github.com/colony-2/c2j-packages"
 
 // ParsePackage validates only local syntax. Resolution is deferred until use.
 func ParsePackage(ref string) (manager, spec string, err error) {
-	manager, spec, ok := strings.Cut(ref, ":")
-	if !ok || spec == "" || strings.TrimSpace(ref) != ref || strings.ContainsAny(ref, "\x00\r\n") || strings.HasPrefix(spec, "-") || strings.Contains(spec, "${{") {
-		return "", "", fmt.Errorf("invalid package reference %q", ref)
+	return packages.ParsePackage(ref)
+}
+
+func LiteralPackages(requirements Requirements) *packages.Declaration {
+	if len(requirements.Packages) == 0 && requirements.Python == nil {
+		return nil
 	}
-	switch manager {
-	case "nix", "pnpm", "uv":
-		return manager, spec, nil
-	default:
-		return "", "", fmt.Errorf("unsupported package prefix %q (use nix, pnpm, or uv)", manager)
+	return &packages.Declaration{Packages: append([]string(nil), requirements.Packages...), Python: requirements.Python.Clone()}
+}
+
+func AppendLiteralPackages(base, next *packages.Declaration) *packages.Declaration {
+	var result Requirements
+	if base != nil {
+		result.Packages = append(result.Packages, base.Packages...)
+		result.Python = base.Python
 	}
+	if next != nil {
+		result.Packages = append(result.Packages, next.Packages...)
+		result.Python = ChoosePython(result.Python, next.Python)
+	}
+	return LiteralPackages(result)
 }
 
 func mergePackages(base, override []string) []string {

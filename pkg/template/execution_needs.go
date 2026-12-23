@@ -64,7 +64,7 @@ func (rc *ResolutionContext) ResolveExecutionNeeds(needs *recipe.ExecutionNeeds)
 		return fmt.Errorf("node %q execution_needs: %w", rc.scopeId, err)
 	}
 	if len(needs.Packages) > 0 || needs.Python != nil {
-		rc.ToolScopes = append(rc.ToolScopes, toolenv.Scope{ID: rc.TaskExecutionContext().Invocation.NodePath, Packages: append([]string(nil), needs.Packages...), Python: execution.ChoosePython(nil, needs.Python)})
+		rc.ToolScopes = append(rc.ToolScopes, toolenv.Scope{ID: rc.TaskExecutionContext().Invocation.NodePath, Packages: append([]string(nil), needs.Packages...), Python: execution.ChoosePython(nil, needs.Python), Literal: execution.LiteralPackages(execution.Requirements{Packages: needs.Packages, Python: needs.Python})})
 	}
 	return nil
 }

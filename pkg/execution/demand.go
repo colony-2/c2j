@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	packages "github.com/colony-2/c2j-packages"
 )
 
 // DemandSchemaVersion identifies the scheduling snapshot format.
@@ -24,7 +26,8 @@ type Demand struct {
 // scheduling hint. Replay always starts with these overrides and the recipe.
 type Submission struct {
 	Demand
-	JobRequirements Requirements `json:"job_requirements"`
+	JobRequirements Requirements          `json:"job_requirements"`
+	LiteralPackages *packages.Declaration `json:"literal_packages,omitempty"`
 }
 
 func Initial(base *Requirements, resolved bool, overrides Requirements) (Submission, error) {

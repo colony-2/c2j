@@ -9,13 +9,61 @@ import (
 	"strings"
 	"testing"
 
+	packages "github.com/colony-2/c2j-packages"
 	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/pkg/contextual"
+	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/recipe"
 	"github.com/colony-2/c2j/pkg/template"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPackageAdviceLiteralResolutionSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "root.yaml")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "phase.yaml"), []byte(`id: phase
+version: "1"
+execution: {base: macos, packages: ['uv:ruff', 'nix:nixpkgs#jq', 'uv:ruff'], python: {}}
+sequence: []
+`), 0600))
+	recipeRoot, err := recipe.LoadRecipeFromString([]byte(`id: root
+version: "1"
+execution: {base: linux, packages: ['uv:linux', 'uv:linux']}
+sequence:
+  - id: phase
+    include: ./phase.yaml
+    perms: {limit: {jobdb: {}}}
+`))
+	require.NoError(t, err)
+	resolved, err := ResolveInlineRecipes(celltest.Context(t.Context()), *recipeRoot, InlineResolutionOptions{RootFile: root})
+	require.NoError(t, err)
+	raw, err := marshalRecipeYAML(resolved.Recipe)
+	require.NoError(t, err)
+	_, err = recipe.LoadRecipeFromString(raw)
+	require.ErrorContains(t, err, "reserved for compiler-generated")
+	snapshot, err := recipe.LoadInternalRecipeFromString(raw)
+	require.NoError(t, err)
+	require.Equal(t, []string{"uv:linux"}, snapshot.GetMetadata().Execution.Packages)
+	require.Equal(t, &packages.Declaration{Packages: []string{"uv:linux", "uv:linux"}}, snapshot.LiteralPackages())
+	legacy, err := recipe.LoadInternalRecipeFromString([]byte(`id: old-snapshot
+version: "1"
+execution: {base: linux, packages: ['uv:linux'], python: {}}
+sequence: []
+`))
+	require.NoError(t, err)
+	require.Equal(t, []string{"uv:linux"}, legacy.GetMetadata().Execution.Packages)
+	require.NotNil(t, legacy.GetMetadata().Execution.Python)
+	require.Nil(t, legacy.LiteralPackages())
+	legacyRaw, err := marshalRecipeYAML(*legacy)
+	require.NoError(t, err)
+	legacy, err = recipe.LoadInternalRecipeFromString(legacyRaw)
+	require.NoError(t, err)
+	require.Nil(t, legacy.LiteralPackages())
+	inline := snapshot.RecipeImpl.(*recipe.RecipeSequence).Sequence[0].GetMetadata().Internal.Inline
+	require.Equal(t, []string{"uv:ruff", "nix:nixpkgs#jq"}, inline.Execution.Packages)
+	require.Equal(t, &packages.Declaration{Packages: []string{"uv:ruff", "nix:nixpkgs#jq", "uv:ruff"}, Python: &execution.Python{Dependencies: []string{}}}, inline.LiteralPackages)
+}
 
 func TestResolveInlineRecipesExpandsLocalIncludeAndExecutesWithInputDefaults(t *testing.T) {
 	tmpDir := t.TempDir()

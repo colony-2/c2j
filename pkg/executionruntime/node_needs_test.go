@@ -93,7 +93,7 @@ func submitNodeRecipe(t *testing.T, f *fixture, r recipe.Recipe, options ...star
 func runNode(t *testing.T, f *fixture, alloc execution.Allocation, tasks []jobworkflow.TaskWorker) (jobworkflow.JobRunOutcome, *compiler.ExecutionHandoff) {
 	t.Helper()
 	rt := New(f.runtime, alloc)
-	worker := compiler.NewRecipeJobWorker(compiler.RecipeJobWorkerOptions{Allocation: alloc, StageExecution: rt.Stage, WrapTaskWorker: rt.WrapTaskWorker})
+	worker := compiler.NewRecipeJobWorker(compiler.RecipeJobWorkerOptions{Allocation: alloc, StageExecution: rt.Stage, StagePackageAdvice: rt.StagePackageAdvice, WrapTaskWorker: rt.WrapTaskWorker})
 	wrapped := make([]jobworkflow.TaskWorker, len(tasks))
 	for i, tw := range tasks {
 		wrapped[i] = rt.WrapTaskWorker(tw)

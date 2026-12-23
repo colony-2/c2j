@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	shared "github.com/colony-2/c2j-packages/toolenv"
 	"github.com/colony-2/c2j/pkg/config"
 	"github.com/colony-2/c2j/pkg/metricsruntime"
 	"github.com/colony-2/c2j/pkg/ops/process"
@@ -35,23 +36,9 @@ type NativeDiagnostic struct {
 	WallMS   int64  `json:"wall_ms"`
 }
 
-type retainedRoot struct {
-	Link   string `json:"link"`
-	Target string `json:"target"`
-}
-
-type nixTool struct {
-	Input    string         `json:"input"`
-	Roots    []retainedRoot `json:"roots"`
-	Activate bool           `json:"activate"`
-	Compiler bool           `json:"compiler"`
-}
-
-type nativeEnvironment struct {
-	Identity  string            `json:"identity"`
-	Roots     []retainedRoot    `json:"roots"`
-	Variables map[string]string `json:"variables"`
-}
+type retainedRoot = shared.RetainedRoot
+type nixTool = shared.NixArtifact
+type nativeEnvironment shared.NativeEnvironment
 
 func rootsReady(roots []retainedRoot) bool {
 	if len(roots) == 0 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	packages "github.com/colony-2/c2j-packages"
 	recipeartifacts "github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/execution"
@@ -57,24 +58,25 @@ type StartJob struct {
 	// AvailableAt is an earliest execution instant, resolved before preparation.
 	AvailableAt *time.Time `json:"available_at,omitempty"`
 	// Title labels the job metadata without adding a recipe input.
-	Title        string                 `json:"title,omitempty"`
-	Cell         string                 `json:"cell"`
-	CellRepo     string                 `json:"cell_repo,omitempty"`
-	Dependencies []jobdb.Dependency     `json:"dependencies,omitempty"`
-	Execution    *execution.Submission  `json:"execution,omitempty"`
-	TenantId     string                 `json:"tenantId"`
-	JobID        string                 `json:"job_id,omitempty"`
-	RecipeName   string                 `json:"recipe"`
-	Config       jobconfig.Values       `json:"config,omitempty"`
-	Inputs       map[string]interface{} `json:"inputs,omitempty"`
-	Artifacts    []jobdb.Artifact       `json:"-"`
-	ArtifactRefs []recipeartifacts.Ref  `json:"artifact_refs,omitempty"`
-	JobContext   contextual.JobContext  `json:"context,omitempty"`
-	Parent       *jobcontext.Parent     `json:"parent,omitempty"`
-	GitRef       string                 `json:"git,omitempty"`
-	SubmittedAt  *time.Time             `json:"submitted_at,omitempty"`
-	InputHash    string                 `json:"input_hash,omitempty"`
-	retiredGoal  bool
+	Title           string                 `json:"title,omitempty"`
+	Cell            string                 `json:"cell"`
+	CellRepo        string                 `json:"cell_repo,omitempty"`
+	Dependencies    []jobdb.Dependency     `json:"dependencies,omitempty"`
+	Execution       *execution.Submission  `json:"execution,omitempty"`
+	LiteralPackages *packages.Declaration  `json:"-"`
+	TenantId        string                 `json:"tenantId"`
+	JobID           string                 `json:"job_id,omitempty"`
+	RecipeName      string                 `json:"recipe"`
+	Config          jobconfig.Values       `json:"config,omitempty"`
+	Inputs          map[string]interface{} `json:"inputs,omitempty"`
+	Artifacts       []jobdb.Artifact       `json:"-"`
+	ArtifactRefs    []recipeartifacts.Ref  `json:"artifact_refs,omitempty"`
+	JobContext      contextual.JobContext  `json:"context,omitempty"`
+	Parent          *jobcontext.Parent     `json:"parent,omitempty"`
+	GitRef          string                 `json:"git,omitempty"`
+	SubmittedAt     *time.Time             `json:"submitted_at,omitempty"`
+	InputHash       string                 `json:"input_hash,omitempty"`
+	retiredGoal     bool
 }
 
 type JobItem struct {

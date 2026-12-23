@@ -13,16 +13,20 @@ import (
 	"strings"
 	"time"
 
+	packages "github.com/colony-2/c2j-packages"
+	shared "github.com/colony-2/c2j-packages/toolenv"
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/metricsruntime"
 	"github.com/colony-2/c2j/pkg/ops/process"
+	"github.com/colony-2/c2j/pkg/secrets"
 	"github.com/colony-2/c2j/pkg/shellcmd"
 )
 
 type Scope struct {
-	ID       string            `json:"id"`
-	Packages []string          `json:"packages"`
-	Python   *execution.Python `json:"python,omitempty"`
+	ID       string                `json:"id"`
+	Packages []string              `json:"packages"`
+	Python   *execution.Python     `json:"python,omitempty"`
+	Literal  *packages.Declaration `json:"literal_packages,omitempty"`
 }
 
 type Tool struct {
@@ -103,7 +107,7 @@ func (m *Manager) Prepare(ctx context.Context, scopes []Scope) (env Environment,
 	defer func() {
 		diag.WallMS = time.Since(start).Milliseconds()
 		if err != nil {
-			diag.Error = err.Error()
+			diag.Error = secrets.RedactorFromContext(ctx).Redact(err.Error())
 		}
 	}()
 	if err = ctx.Err(); err != nil {
@@ -158,7 +162,7 @@ func (m *Manager) Prepare(ctx context.Context, scopes []Scope) (env Environment,
 			bindings[name] = p
 		}
 	}
-	env.Native, diag.Native, err = m.prepareNative(ctx, nativeToolsByScope(scopes, all))
+	env.Native, diag.Native, err = m.prepareSharedNative(ctx, nativeToolsByScope(scopes, all))
 	if err != nil {
 		return
 	}
@@ -230,26 +234,7 @@ func toolReady(t Tool) bool {
 	if strings.HasPrefix(t.Reference, "pnpm:") {
 		return pnpmReady(t)
 	}
-	if t.Nix != nil {
-		if !rootsReady(t.Nix.Roots) {
-			return false
-		}
-		if len(t.Executables) == 0 {
-			return true
-		}
-	}
-	if t.Bin == "" {
-		return false
-	}
-	if stat, err := os.Stat(t.Bin); err != nil || !stat.IsDir() {
-		return false
-	}
-	for _, name := range t.Executables {
-		if stat, err := os.Stat(filepath.Join(t.Bin, name)); err != nil || stat.IsDir() || stat.Mode()&0111 == 0 {
-			return false
-		}
-	}
-	return true
+	return t.sharedArtifact().Ready()
 }
 
 // Ready is strictly local and read-only. False means return to setup, never
@@ -266,10 +251,10 @@ func (e Environment) Ready() bool {
 			return false
 		}
 	}
-	if e.Python != nil && !e.Python.ready() {
+	if e.Python != nil && !e.Python.Ready() {
 		return false
 	}
-	if e.Native != nil && !e.Native.ready() {
+	if e.Native != nil && !(*shared.NativeEnvironment)(e.Native).Ready() {
 		return false
 	}
 	if hasPnpm(e.Tools) && !bindingsReady(e) {
@@ -285,6 +270,22 @@ func (m *Manager) prepareTool(ctx context.Context, ref string) (Tool, bool, erro
 	manager, spec, err := execution.ParsePackage(ref)
 	if err != nil {
 		return Tool{}, false, err
+	}
+	if manager != "pnpm" {
+		tools, diagnostics, err := m.shared().PreparePackages(ctx, []string{ref})
+		if err != nil {
+			var tool Tool
+			if len(diagnostics) > 0 {
+				tool = Tool{Reference: ref, Identity: diagnostics[0].Identity}
+			}
+			return tool, false, err
+		}
+		artifact := tools[0]
+		tool := Tool{Reference: artifact.Reference, Bin: artifact.Bin, Executables: artifact.Executables, Main: artifact.Main, Identity: artifact.Identity, Nix: artifact.Nix}
+		if !artifact.Ready() {
+			return tool, false, fmt.Errorf("prepared package artifact is not ready")
+		}
+		return tool, diagnostics[0].Outcome == "reused", nil
 	}
 	id := packageIdentity(manager, ref)
 	dir := filepath.Join(m.Root, "packages", id)
@@ -309,35 +310,12 @@ func (m *Manager) prepareTool(ctx context.Context, ref string) (Tool, bool, erro
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return Tool{}, false, err
 	}
-	t = Tool{Reference: ref, Identity: id}
-	run := func(command []string, env map[string]string) ([]byte, error) {
-		out, stderr, e := process.ExecuteProcess(ctx, process.RunRequest{WorkingDir: dir, Command: command, Env: env})
-		if e != nil {
-			s := strings.TrimSpace(string(stderr))
-			if len(s) > 4096 {
-				s = s[len(s)-4096:]
-			}
-			return nil, fmt.Errorf("prepare %s: %w: %s", ref, e, s)
-		}
-		return out, nil
-	}
-	switch manager {
-	case "uv":
-		t.Bin = filepath.Join(dir, "bin")
-		_, err = run([]string{"uv", "tool", "install", "--", spec}, map[string]string{"UV_TOOL_DIR": filepath.Join(dir, "tools"), "UV_TOOL_BIN_DIR": t.Bin})
-	case "pnpm":
-		t.Bin = filepath.Join(dir, "node_modules", ".bin")
-		err = preparePnpm(ctx, dir, spec, &t)
-	case "nix":
-		err = prepareNixTool(ctx, dir, spec, &t)
-	}
+	t = Tool{Reference: ref, Identity: id, Bin: filepath.Join(dir, "node_modules", ".bin")}
+	err = preparePnpm(ctx, dir, spec, &t)
 	if err != nil {
 		return t, false, err
 	}
 	entries, err := os.ReadDir(t.Bin)
-	if manager == "nix" && os.IsNotExist(err) {
-		entries, err = nil, nil
-	}
 	if err != nil {
 		return Tool{}, false, fmt.Errorf("%s exports no tool directory: %w", ref, err)
 	}
@@ -346,25 +324,8 @@ func (m *Manager) prepareTool(ctx context.Context, ref string) (Tool, bool, erro
 			t.Executables = append(t.Executables, entry.Name())
 		}
 	}
-	if len(t.Executables) == 0 && manager != "nix" {
+	if len(t.Executables) == 0 {
 		return Tool{}, false, fmt.Errorf("%s exports no executables", ref)
-	}
-	if manager == "nix" {
-		if len(t.Executables) == 1 {
-			t.Main = t.Executables[0]
-		} else {
-			if t.Main == "" {
-				_, attr, _ := strings.Cut(spec, "#")
-				parts := strings.Split(attr, ".")
-				name := parts[len(parts)-1]
-				for _, exe := range t.Executables {
-					if exe == name {
-						t.Main = name
-					}
-				}
-			}
-		}
-		t.Nix.Activate = t.Nix.Activate || len(t.Executables) == 0 || nativeLayout(t.Nix.Input)
 	}
 	if t.Main != "" {
 		found := false
@@ -377,10 +338,8 @@ func (m *Manager) prepareTool(ctx context.Context, ref string) (Tool, bool, erro
 			t.Main = ""
 		}
 	}
-	if manager == "pnpm" {
-		if err = retainPnpm(&t); err != nil {
-			return t, false, err
-		}
+	if err = retainPnpm(&t); err != nil {
+		return t, false, err
 	}
 	b, err := json.Marshal(t)
 	if err != nil {

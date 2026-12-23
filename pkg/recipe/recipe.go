@@ -3,6 +3,7 @@ package recipe
 import (
 	"fmt"
 
+	packages "github.com/colony-2/c2j-packages"
 	"github.com/colony-2/c2j/pkg/execution"
 	yamlv3 "gopkg.in/yaml.v3"
 )
@@ -15,6 +16,8 @@ type RecipeImpl interface {
 
 type Recipe struct {
 	RecipeImpl
+	literalPackages      *packages.Declaration
+	literalPackageSource bool
 }
 
 type RecipeProvider interface {
@@ -38,8 +41,44 @@ func (r Recipe) GetMetdata() RecipeMetadata {
 	}
 }
 
+const literalPackageSourceComment = "# c2j: literal package declarations"
+
 func (n *Recipe) MarshalYAML() (interface{}, error) {
-	return n.RecipeImpl, nil
+	if !n.literalPackageSource || n.literalPackages == nil {
+		return n.RecipeImpl, nil
+	}
+	var root yamlv3.Node
+	if err := root.Encode(n.RecipeImpl); err != nil {
+		return nil, err
+	}
+	for index := 0; index < len(root.Content); index += 2 {
+		if root.Content[index].Value == "execution" {
+			requirements := root.Content[index+1]
+			root.Content[index].HeadComment = literalPackageSourceComment
+			for field := 0; field < len(requirements.Content); field += 2 {
+				if requirements.Content[field].Value == "packages" {
+					if err := requirements.Content[field+1].Encode(n.literalPackages.Packages); err != nil {
+						return nil, err
+					}
+					break
+				}
+			}
+			break
+		}
+	}
+	return &root, nil
+}
+
+func (n Recipe) LiteralPackages() *packages.Declaration {
+	if !n.literalPackageSource || n.literalPackages == nil {
+		return nil
+	}
+	return &packages.Declaration{Packages: append([]string(nil), n.literalPackages.Packages...), Python: n.literalPackages.Python.Clone()}
+}
+
+func (n Recipe) WithImplementation(implementation RecipeImpl) Recipe {
+	n.RecipeImpl = implementation
+	return n
 }
 
 func (n *Recipe) UnmarshalYAML(node *yamlv3.Node) error {
@@ -103,6 +142,28 @@ func (n *Recipe) UnmarshalYAML(node *yamlv3.Node) error {
 	}
 
 	n.RecipeImpl = impl
+	n.literalPackages = nil
+	n.literalPackageSource = false
+	var literal struct {
+		Execution *struct {
+			Packages []string         `yaml:"packages"`
+			Python   *packages.Python `yaml:"python"`
+		} `yaml:"execution"`
+	}
+	if err := node.Decode(&literal); err != nil {
+		return err
+	}
+	if declaration := literal.Execution; declaration != nil {
+		n.literalPackages = execution.LiteralPackages(execution.Requirements{Packages: declaration.Packages, Python: declaration.Python})
+	}
+	if n.literalPackages != nil {
+		for index := 0; index < len(node.Content); index += 2 {
+			if key := node.Content[index]; key.Value == "execution" {
+				n.literalPackageSource = key.HeadComment == literalPackageSourceComment
+				break
+			}
+		}
+	}
 	if err := n.GetMetadata().SourceHooks.Validate(); err != nil {
 		return err
 	}

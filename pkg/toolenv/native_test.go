@@ -201,7 +201,11 @@ func TestRetainedRootReadiness(t *testing.T) {
 			require.NoError(t, err)
 			link := filepath.Join(dir, "root")
 			require.NoError(t, os.Symlink(target, link))
-			tool := Tool{Nix: &nixTool{Input: identity, Roots: []retainedRoot{{Link: link, Target: identity}}}}
+			ref := "nix:nixpkgs#fixture"
+			tool := Tool{Reference: ref, Identity: packageIdentity("nix", ref), Bin: filepath.Join(dir, "bin"), Nix: &nixTool{Input: identity, Roots: []retainedRoot{{Link: link, Target: identity}}}}
+			manifest, err := json.Marshal(tool)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "ready.json"), manifest, 0600))
 			require.True(t, toolReady(tool))
 			switch change {
 			case "missing link":

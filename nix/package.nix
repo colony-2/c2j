@@ -21,7 +21,7 @@ buildGoModule {
       ../skills
     ];
   };
-  vendorHash = "sha256-AQzjCPzYwkb4bXAn1e+K/yIeSPExm7RFjLi8ispMISw=";
+  vendorHash = "sha256-gRpBHeRkPllKRMyXGlS6yuYKwIayCTWKXSJuOtgvRaU=";
   subPackages = [ "cmd/c2j" ];
   env.CGO_ENABLED = "0";
   ldflags = [ "-s" "-w" "-X github.com/colony-2/c2j/internal/buildinfo.version=${version}" "-X github.com/colony-2/c2j/internal/buildinfo.commit=${revision}" ];

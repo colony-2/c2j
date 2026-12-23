@@ -2,7 +2,8 @@
 
 Wrap a persistent JobDB runtime with `executionruntime.New(runtime, allocation,
 onHandoff)`. Pass the same normalized allocation and callback to
-`compiler.RecipeJobWorkerOptions`, with `StageExecution: wrapped.Stage` and
+`compiler.RecipeJobWorkerOptions`, with `StageExecution: wrapped.Stage`,
+`StagePackageAdvice: wrapped.StagePackageAdvice` and
 `WrapTaskWorker: wrapped.WrapTaskWorker`, and
 build the engine using the wrapped runtime. Register schemas using the original
 runtime. The CLI performs this wiring for all execution entry points.
@@ -33,6 +34,29 @@ declarations. Replaying directives only rebuilds in-memory state; it never
 unconditionally yields. Publication uses JobDB's payload revision for concurrency
 and preserves unrelated client JSON. No separate checkpoints or demand revision
 are needed.
+
+The same reschedule may set `/c2j/package_advice` beside `/c2j/execution` in
+JobDB `ClientPayload`. It carries a bare `c2j-packages.Block` for the next
+selected base, for example `{"refs":["uv:ruff","uv:ruff"],"python":{"dependencies":[]}}`.
+The hint can include known later work on that base even when the immediate task
+needs no packages, including work after the job leaves and returns to the same
+base. It is not a whole-job inventory or a promise that the same worker will
+run that later work. As JobDB replays the recipe, the hint excludes sequence
+steps the recipe has already passed, including work inside completed sequences.
+For a concrete receiving base, a templated placement does not hide other work
+whose placement is known. The hint does not assume that the templated placement
+will run on that base.
+State machine steps that might be revisited remain eligible. A catch on a
+passed sequence step does not make its target eligible unless the step can
+run again. A legacy package declaration from completed sequence work cannot
+suppress the hint.
+
+Refs retain literal order and repeats; an absent `python` differs from an
+explicit empty environment. An absent, ambiguous, or oversized block clears
+the field. A selected legacy `pnpm:` requirement also clears the whole field,
+even if Python could otherwise be sent. This does not change required demand,
+create a handoff, or change how legacy packages are prepared. Neither the
+advice nor `PULSE_PREINSTALLED_PACKAGES` authorizes setup or proves local readiness.
 
 Stop or redirect an incompatible worker after `OnHandoff` to avoid a tight
 reacquisition loop. The event is a handoff, not completion. Admission errors

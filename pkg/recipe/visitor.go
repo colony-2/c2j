@@ -42,28 +42,28 @@ func (b *BaseVisitor) VisitRecipe(recipe *Recipe) (Recipe, error) {
 		if err != nil {
 			return Recipe{}, err
 		}
-		return Recipe{RecipeImpl: newOp}, nil
+		return recipe.WithImplementation(newOp), nil
 	case *RecipeState:
 		newState, err := b.VisitRecipeState(r, []string{"root"})
 		if err != nil {
 			return Recipe{}, err
 		}
-		return Recipe{RecipeImpl: newState}, nil
+		return recipe.WithImplementation(newState), nil
 	case *RecipeSequence:
 		newSeq, err := b.VisitRecipeSequence(r, []string{"root"})
 		if err != nil {
 			return Recipe{}, err
 		}
-		return Recipe{RecipeImpl: newSeq}, nil
+		return recipe.WithImplementation(newSeq), nil
 	case *RecipeChildGroup:
 		newGroup, err := b.VisitRecipeChildGroup(r, []string{"root"})
 		if err != nil {
 			return Recipe{}, err
 		}
-		return Recipe{RecipeImpl: newGroup}, nil
+		return recipe.WithImplementation(newGroup), nil
 	case *RecipeParallel:
 		newParallel, err := b.VisitRecipeParallel(r, []string{"root"})
-		return Recipe{RecipeImpl: newParallel}, err
+		return recipe.WithImplementation(newParallel), err
 	default:
 		return Recipe{}, fmt.Errorf("unknown recipe type: %T", recipe.RecipeImpl)
 	}
@@ -259,34 +259,34 @@ func (w *NodeWalker) Walk(recipe Recipe) (Recipe, error) {
 		if err != nil {
 			return recipe, err
 		}
-		return Recipe{RecipeImpl: newOp}, nil
+		return recipe.WithImplementation(newOp), nil
 
 	case *RecipeSequence:
 		newSeq, err := w.visitor.VisitRecipeSequence(r, []string{"root"})
 		if err != nil {
 			return recipe, err
 		}
-		return Recipe{RecipeImpl: newSeq}, nil
+		return recipe.WithImplementation(newSeq), nil
 
 	case *RecipeState:
 		newState, err := w.visitor.VisitRecipeState(r, []string{"root"})
 		if err != nil {
 			return recipe, err
 		}
-		return Recipe{RecipeImpl: newState}, nil
+		return recipe.WithImplementation(newState), nil
 
 	case *RecipeChildGroup:
 		newGroup, err := w.visitor.VisitRecipeChildGroup(r, []string{"root"})
 		if err != nil {
 			return recipe, err
 		}
-		return Recipe{RecipeImpl: newGroup}, nil
+		return recipe.WithImplementation(newGroup), nil
 	case *RecipeParallel:
 		newParallel, err := w.visitor.VisitRecipeParallel(r, []string{"root"})
 		if err != nil {
 			return recipe, err
 		}
-		return Recipe{RecipeImpl: newParallel}, nil
+		return recipe.WithImplementation(newParallel), nil
 	}
 	return recipe, fmt.Errorf("unknown recipe type: %T", recipe.RecipeImpl)
 }

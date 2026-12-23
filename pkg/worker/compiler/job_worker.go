@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	packages "github.com/colony-2/c2j-packages"
 	recipeartifacts "github.com/colony-2/c2j/pkg/artifacts"
 	"github.com/colony-2/c2j/pkg/contextual"
 	"github.com/colony-2/c2j/pkg/execution"
@@ -31,6 +32,7 @@ type RecipeJobWorkerOptions struct {
 	Allocation         execution.Allocation
 	ReadOnlyReplay     bool
 	StageExecution     func(jobdb.JobKey, execution.Demand)
+	StagePackageAdvice func(jobdb.JobKey, *string, *packages.Declaration)
 	ContinuationRoute  func(jobworkflow.ExecutionContext, int64) error
 	WrapTaskWorker     func(jobworkflow.TaskWorker) jobworkflow.TaskWorker
 	CELOptionsProvider template.CELOptionsProvider
@@ -55,6 +57,7 @@ type recipeJobWorker struct {
 	taskGuardConfigured bool
 	readOnlyReplay      bool
 	stageExecution      func(jobdb.JobKey, execution.Demand)
+	stagePackageAdvice  func(jobdb.JobKey, *string, *packages.Declaration)
 	continuationRoute   func(jobworkflow.ExecutionContext, int64) error
 	celProvider         template.CELOptionsProvider
 	beforeScope         func(context.Context, string, *template.ResolutionContext) error
@@ -71,6 +74,7 @@ func NewRecipeJobWorker(opts RecipeJobWorkerOptions) jobworkflow.ExecutionWorker
 		taskGuardConfigured: opts.WrapTaskWorker != nil,
 		readOnlyReplay:      opts.ReadOnlyReplay,
 		stageExecution:      opts.StageExecution,
+		stagePackageAdvice:  opts.StagePackageAdvice,
 		continuationRoute:   opts.ContinuationRoute,
 		celProvider:         opts.CELOptionsProvider,
 		beforeScope:         opts.BeforeScope,
@@ -340,6 +344,12 @@ func (j recipeJobWorker) Run(ctx jobworkflow.ExecutionContext, jobData jobdb.Job
 		wCtx.JobPython = func() *execution.Python { return execution.ChoosePython(nil, session.overrides.Python) }
 		wCtx.CurrentExecution = session.effective
 		wCtx.StageNodeExecution = session.stageNode
+		if input.Execution != nil {
+			session.jobLiteral = execution.AppendLiteralPackages(nil, input.Execution.LiteralPackages)
+		}
+		session.adviceRecipe = r
+		session.adviceBranch = branch
+		wCtx.StageResolvedExecution = session.stageResolved
 		wCtx.ContinuationRoute = j.continuationRoute
 	}
 	opts := ExecutionOptions{parallelBranch: branch}

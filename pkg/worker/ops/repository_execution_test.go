@@ -13,6 +13,7 @@ import (
 )
 
 func TestRepositoryExecutionAdmissionBeforeTools(t *testing.T) {
+	t.Setenv("PULSE_PREINSTALLED_PACKAGES", `["uv:tool==1"]`)
 	for _, cfg := range []string{
 		"execution: {base: linux*}", "execution: {capabilities: [docker]}", "execution: {resources: {cpu: 2}}", "execution: {resources: {memory: 8Gi}}", "execution: {resources: {ephemeral-storage: 10Gi}}", "execution: {resources: {memory: wrong}}",
 	} {

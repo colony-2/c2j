@@ -414,7 +414,7 @@ func (rc *ResolutionContext) NewChildContext(scopeType ScopeType, metadata recip
 	child.ToolScopes = append([]toolenv.Scope(nil), rc.ToolScopes...)
 	if metadata.Internal != nil && metadata.Internal.Inline != nil && metadata.Internal.Inline.Execution != nil {
 		if declaration := metadata.Internal.Inline.Execution; len(declaration.Packages) > 0 || declaration.Python != nil {
-			child.ToolScopes = append(child.ToolScopes, toolenv.Scope{ID: "include:" + metadata.Internal.Inline.CallsitePath, Packages: declaration.Packages, Python: execution.ChoosePython(nil, declaration.Python)})
+			child.ToolScopes = append(child.ToolScopes, toolenv.Scope{ID: "include:" + metadata.Internal.Inline.CallsitePath, Packages: declaration.Packages, Python: execution.ChoosePython(nil, declaration.Python), Literal: metadata.Internal.Inline.LiteralPackages})
 		}
 	}
 	child.TemplateData.Vars = rc.TemplateData.Vars

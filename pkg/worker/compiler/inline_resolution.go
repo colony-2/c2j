@@ -229,7 +229,7 @@ func (r *inlineRecipeResolver) expandRecipe(ctx context.Context, rec recipe.Reci
 		out := *node
 		out.Parallel.Branches = expanded
 		mergeRecipeExtensions(&out.RecipeMetadata, r.extensions)
-		return recipe.Recipe{RecipeImpl: &out}, nil
+		return rec.WithImplementation(&out), nil
 	case *recipe.RecipeSequence:
 		expanded, err := r.expandNodeList(ctx, node.Sequence, source, []string{"root"})
 		if err != nil {
@@ -238,7 +238,7 @@ func (r *inlineRecipeResolver) expandRecipe(ctx context.Context, rec recipe.Reci
 		out := *node
 		out.Sequence = expanded
 		mergeRecipeExtensions(&out.RecipeMetadata, r.extensions)
-		return recipe.Recipe{RecipeImpl: &out}, nil
+		return rec.WithImplementation(&out), nil
 	case *recipe.RecipeState:
 		expanded, err := r.expandStateMap(ctx, node.States, source, []string{"root"})
 		if err != nil {
@@ -247,7 +247,7 @@ func (r *inlineRecipeResolver) expandRecipe(ctx context.Context, rec recipe.Reci
 		out := *node
 		out.States = expanded
 		mergeRecipeExtensions(&out.RecipeMetadata, r.extensions)
-		return recipe.Recipe{RecipeImpl: &out}, nil
+		return rec.WithImplementation(&out), nil
 	case *recipe.RecipeOp:
 		return rec, nil
 	case *recipe.RecipeChildGroup:
@@ -665,6 +665,7 @@ func inlineWrapperNode(include *recipe.NodeInclude, rec recipe.Recipe, loaded lo
 			TrustedSource:      loaded.TrustedSource,
 			PermissionBoundary: loaded.PermissionBoundary,
 			Execution:          meta.Execution,
+			LiteralPackages:    rec.LiteralPackages(),
 			CallsitePath:       callsitePath,
 			RecipeID:           meta.ID,
 			RecipeVersion:      meta.Version,

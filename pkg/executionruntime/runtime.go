@@ -89,6 +89,7 @@ func (r *Runtime) Stage(key jobdb.JobKey, demand execution.Demand) {
 	if l := r.leases[key]; l != nil {
 		copy := demand
 		l.demand = &copy
+		l.advice = nil
 	}
 }
 
@@ -162,6 +163,7 @@ type leaseState struct {
 	historyChanged  chan struct{} // guarded by runtime.mu; wakes expiry/renewal watchers
 	metricsSnapshot *jobdb.ChapterMetadataValue
 	demand          *execution.Demand
+	advice          *stagedPackageAdvice
 	diskWaits       map[string]bool
 	pendingWait     *waitGate
 	retireWait      bool
@@ -238,7 +240,7 @@ func (l *lease) prepareReschedule(ctx context.Context, req jobdb.RescheduleExecu
 		return req, nil, false, err
 	}
 	l.runtime.mu.Lock()
-	d, pending, retire := l.demand, l.pendingWait, l.retireWait
+	d, pending, retire, advice := l.demand, l.pendingWait, l.retireWait, l.advice
 	l.runtime.mu.Unlock()
 	candidate := d
 	if req.ClientPayloadUpdate != nil {
@@ -312,6 +314,9 @@ func (l *lease) prepareReschedule(ctx context.Context, req jobdb.RescheduleExecu
 			}
 			changed, published = true, true
 		}
+	}
+	if withAdvice, adviceChanged := composePackageAdvice(ctx, raw, advice); adviceChanged {
+		raw, changed = withAdvice, true
 	}
 	if changed {
 		req.ClientPayloadUpdate = &jobdb.ClientPayloadUpdate{Mode: "reset", Value: raw, ExpectedRevision: &revision}

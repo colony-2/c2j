@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 
+	packages "github.com/colony-2/c2j-packages"
 	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/recipe"
+	"github.com/colony-2/c2j/pkg/template"
+	"github.com/colony-2/c2j/pkg/workflow"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	jobworkflow "github.com/colony-2/jobdb/pkg/workflow"
 )
@@ -16,18 +19,26 @@ type ExecutionHandoff = execution.Handoff
 // Each invocation reconstructs requirements from input and durable results.
 // Published payloads are scheduling hints and are never restored into replay.
 type executionSession struct {
-	ctx       jobworkflow.ExecutionContext
-	base      execution.Requirements
-	node      execution.Requirements
-	overrides execution.Requirements
-	stage     func(jobdb.JobKey, execution.Demand)
-	guarded   bool
+	ctx               jobworkflow.ExecutionContext
+	base              execution.Requirements
+	node              execution.Requirements
+	overrides         execution.Requirements
+	stage             func(jobdb.JobKey, execution.Demand)
+	stageAdvice       func(jobdb.JobKey, *string, *packages.Declaration)
+	jobLiteral        *packages.Declaration
+	adviceRecipe      recipe.Recipe
+	adviceBranch      *parallelBranchContext
+	plannedPlacements []packagePlacement
+	plannedPath       []workflow.PackageAdviceStep
+	planComputed      bool
+	planOpaque        bool
+	guarded           bool
 }
 
 func (j recipeJobWorker) executionSession(ctx jobworkflow.ExecutionContext, r recipe.Recipe, initial *execution.Submission, inherited execution.Requirements) (*executionSession, error) {
 	// Permission enforcement is checked by each live task worker. Embedders may
 	// register wrapped workers separately; read-only replay needs no capabilities.
-	s := &executionSession{ctx: ctx, stage: j.stageExecution, guarded: j.stageExecution != nil && j.taskGuardConfigured}
+	s := &executionSession{ctx: ctx, stage: j.stageExecution, stageAdvice: j.stagePackageAdvice, guarded: j.stageExecution != nil && j.taskGuardConfigured}
 	if initial != nil {
 		if err := initial.Validate(); err != nil {
 			return nil, err
@@ -75,6 +86,37 @@ func (s *executionSession) stageNode(needs execution.Requirements) {
 	s.stageCurrent()
 }
 
+func (s *executionSession) stageResolved(scope *template.ResolutionContext, path []workflow.PackageAdviceStep) {
+	s.stageNode(scope.ExecutionNeeds)
+	if s.stageAdvice == nil {
+		return
+	}
+	var declaration *packages.Declaration
+	incomplete := s.jobLiteral == nil && execution.LiteralPackages(s.overrides) != nil
+	for _, tools := range scope.ToolScopes {
+		literal := tools.Literal
+		normalized := execution.Requirements{Packages: tools.Packages, Python: tools.Python}
+		if tools.ID == "job" {
+			literal = s.jobLiteral
+			normalized = s.overrides
+		}
+		if literal == nil && execution.LiteralPackages(normalized) != nil {
+			incomplete = true
+			literal = execution.LiteralPackages(normalized)
+		}
+		declaration = execution.AppendLiteralPackages(declaration, literal)
+	}
+	base := s.effective().Base
+	if !hasLegacyPackage(declaration) {
+		if incomplete {
+			declaration = nil
+		} else {
+			declaration = s.selectPackageAdvice(base, declaration, path)
+		}
+	}
+	s.stageAdvice(s.ctx.GetJobKey(), base, declaration)
+}
+
 type executionControlError struct{ error }
 
 func (e *executionControlError) Unwrap() error { return e.error }
@@ -101,7 +143,11 @@ func (s *executionSession) apply(patch execution.Requirements) error {
 		return &executionControlError{err}
 	}
 	next.CapabilitiesDeclared = false
+	if s.jobLiteral != nil || execution.LiteralPackages(s.overrides) == nil {
+		s.jobLiteral = execution.AppendLiteralPackages(s.jobLiteral, execution.LiteralPackages(patch))
+	}
 	s.overrides = next
+	s.planComputed = false
 	s.stageCurrent()
 	return nil
 }

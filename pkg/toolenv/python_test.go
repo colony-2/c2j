@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -241,7 +242,16 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
 		require.True(t, os.SameFile(a, b), "uv should hardlink cached package files on this shared filesystem")
 	}
 	// A different native compiler/library environment must rebuild its wheel.
-	third, _, err := m.preparePython(context.Background(), []Scope{{ID: "third", Python: request}}, &nativeEnvironment{Identity: "different-native-tools"})
+	nativeDir := t.TempDir()
+	rootLink := filepath.Join(nativeDir, "root")
+	rootTarget, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(rootTarget, rootLink))
+	native := &nativeEnvironment{Identity: "different-native-tools", Roots: []retainedRoot{{Link: rootLink, Target: rootTarget}}, Variables: map[string]string{"CFLAGS": "-O2"}}
+	nativeManifest, err := json.Marshal(native)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(nativeDir, "ready.json"), nativeManifest, 0600))
+	third, _, err := m.preparePython(context.Background(), []Scope{{ID: "third", Python: request}}, native)
 	require.NoError(t, err)
 	require.NotEqual(t, first.Python.Path, third.Path)
 	rebuilt, err := os.ReadFile(buildLog)

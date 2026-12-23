@@ -1,8 +1,9 @@
 module github.com/colony-2/c2j
 
-go 1.26
+go 1.26.1
 
 require (
+	github.com/colony-2/c2j-packages v0.0.0-20261218065844-8010feb97d4c
 	github.com/colony-2/jobdb v0.0.99-0.20261217045735-ebbc1121406f
 	github.com/colony-2/strata-go v0.0.0-20260621025934-747fa0c819c0
 	github.com/distribution/reference v0.6.0

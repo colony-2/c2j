@@ -228,7 +228,7 @@ func (d DefaultRecipeExecutor) ExecuteRecipe(ctx workflow.Context, r recipe.Reci
 	}
 
 	if base := r.GetMetdata().Execution; base != nil && (len(base.Packages) > 0 || base.Python != nil) {
-		rCtx.ToolScopes = append(rCtx.ToolScopes, toolenv.Scope{ID: "recipe", Packages: base.Packages, Python: execution.ChoosePython(nil, base.Python)})
+		rCtx.ToolScopes = append(rCtx.ToolScopes, toolenv.Scope{ID: "recipe", Packages: base.Packages, Python: execution.ChoosePython(nil, base.Python), Literal: r.LiteralPackages()})
 	}
 	if ctx.JobPackages != nil {
 		// Keep the job scope's precedence while refreshing its packages for each
@@ -619,7 +619,9 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 			if err != nil {
 				return err
 			}
-			if ctx.StageNodeExecution != nil {
+			if ctx.StageResolvedExecution != nil {
+				ctx.StageResolvedExecution(resCtx, ctx.PackageAdvicePath)
+			} else if ctx.StageNodeExecution != nil {
 				ctx.StageNodeExecution(resCtx.ExecutionNeeds)
 			}
 			// AGENT INSTRUCTION: Keep this operation task contract at version 1.
@@ -727,6 +729,7 @@ func (d DefaultRecipeExecutor) executeOpAttempt(ctx workflow.Context, parentReso
 				}
 				preparation.CapabilitiesDeclared = preparation.Execution.CapabilitiesDeclared
 				for _, scope := range resCtx.ToolScopes {
+					scope.Literal = nil
 					if scope.ID == "job" && ctx.JobPackages != nil {
 						scope.Packages = append([]string(nil), ctx.JobPackages()...)
 						if ctx.JobPython != nil {
@@ -965,9 +968,9 @@ func (d DefaultRecipeExecutor) innerSequence(ctx workflow.Context, parentCtx *te
 			}
 		}
 	}
-	for _, node := range sequence {
+	for index, node := range sequence {
 		// Execute the node
-		err := d.self().ExecuteNode(childContext, resCtx, &node)
+		err := d.self().ExecuteNode(childContext.WithPackageAdviceStep(workflow.PackageAdviceStep{SequenceIndex: index}), resCtx, &node)
 		if isExecutionControlError(err) {
 			return err
 		}

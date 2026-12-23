@@ -123,12 +123,13 @@ func (d DefaultRecipeExecutor) executeStateMachineBody(ctx workflow.Context, par
 			stateDef.Node = prepared
 		}
 		observer.StateEntered(currentState)
+		stateContext := ctx.WithPackageAdviceStep(workflow.PackageAdviceStep{State: currentState})
 		var stateResult stateRunResult
 		var err error
 		if call, ok := stateDef.NodeImpl.(*recipe.NodeInclude); ok && call.Include.Bind == "late" {
-			stateResult, err = d.runLateStateWithMachineCatch(ctx, resCtx, currentState, stateDef, currentTransition, metadata.Catch)
+			stateResult, err = d.runLateStateWithMachineCatch(stateContext, resCtx, currentState, stateDef, currentTransition, metadata.Catch)
 		} else {
-			stateResult, err = d.runStateWithMachineCatch(ctx, resCtx, currentState, stateDef, currentTransition, metadata.Catch)
+			stateResult, err = d.runStateWithMachineCatch(stateContext, resCtx, currentState, stateDef, currentTransition, metadata.Catch)
 		}
 		var handled *machineCatchHandledError
 		if errors.As(err, &handled) {

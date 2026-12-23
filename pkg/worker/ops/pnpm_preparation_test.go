@@ -30,6 +30,9 @@ func TestPnpmWorkerWorkspacePreparation(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".c2/config.yaml"), config, 0600))
 	t.Setenv("C2J_TOOL_CACHE_DIR", t.TempDir())
+	report, err := json.Marshal([]string{"pnpm:" + archive})
+	require.NoError(t, err)
+	t.Setenv("PULSE_PREINSTALLED_PACKAGES", string(report))
 	ctx := celltest.Context(context.Background())
 	var inv ActivityInvocationRequest
 	require.NoError(t, InstallWorkspaceInvocation(ctx, &inv, ToolSetupRequest{}, root, PrepareTools))

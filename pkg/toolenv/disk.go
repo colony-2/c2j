@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	shared "github.com/colony-2/c2j-packages/toolenv"
 )
 
 type nixDiskError struct {
@@ -21,6 +23,9 @@ func (err *nixDiskError) Unwrap() error { return err.error }
 // DiskExhaustion reports local evidence from a tool preparation call, never a
 // serialized diagnostic. Multi-cause errors (e.g. failed cleanup) are ambiguous.
 func DiskExhaustion(err error) (path string, confirmed bool) {
+	if path, ok := shared.DiskExhaustion(err); ok {
+		return path, true
+	}
 	for depth := 0; err != nil && depth < 32; depth++ {
 		switch cause := err.(type) {
 		case *nixDiskError:

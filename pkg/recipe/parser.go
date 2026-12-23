@@ -43,6 +43,9 @@ func resolve(recipe *Recipe, err error, allowInternalMetadata bool) (*Recipe, er
 	if recipe == nil || recipe.RecipeImpl == nil {
 		return nil, fmt.Errorf("recipe is empty")
 	}
+	if !allowInternalMetadata && recipe.literalPackages != nil {
+		recipe.literalPackageSource = true
+	}
 	if requirements := recipe.GetMetdata().Execution; requirements != nil {
 		normalized, err := requirements.Normalize()
 		if err != nil {

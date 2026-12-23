@@ -61,7 +61,7 @@ func (r noClaimsRuntime) PollWork(context.Context, jobdb.PollWorkRequest) ([]job
 func runFixtureLease(t *testing.T, f *fixture, rt *Runtime, supplied jobdb.ExecutionLease, tasks []jobworkflow.TaskWorker) (jobworkflow.JobRunOutcome, error) {
 	t.Helper()
 	rt.ConsumerRuntime = noClaimsRuntime{f.runtime, t}
-	worker := compiler.NewRecipeJobWorker(compiler.RecipeJobWorkerOptions{Allocation: rt.Allocation, StageExecution: rt.Stage, WrapTaskWorker: rt.WrapTaskWorker})
+	worker := compiler.NewRecipeJobWorker(compiler.RecipeJobWorkerOptions{Allocation: rt.Allocation, StageExecution: rt.Stage, StagePackageAdvice: rt.StagePackageAdvice, WrapTaskWorker: rt.WrapTaskWorker})
 	wrapped := make([]jobworkflow.TaskWorker, len(tasks))
 	for i, task := range tasks {
 		wrapped[i] = rt.WrapTaskWorker(task)

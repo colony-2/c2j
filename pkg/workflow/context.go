@@ -47,16 +47,31 @@ type Context struct {
 	DeferScopeOutput bool
 	// BeforeScope observes the resolver that a restart patch will modify.
 	// Returning an error stops before entering the durable scope.
-	BeforeScope        func(context.Context, string, *template.ResolutionContext) error
-	CurrentExecution   func() execution.Requirements
-	JobPackages        func() []string
-	JobPython          func() *execution.Python
-	WorkspaceSnapshots bool
-	UpdateExecution    func(execution.Requirements) error
-	StageNodeExecution func(execution.Requirements)
-	ContinuationRoute  func(jobworkflow.ExecutionContext, int64) error
-	JobContext         jobworkflow.ExecutionContext
+	BeforeScope            func(context.Context, string, *template.ResolutionContext) error
+	CurrentExecution       func() execution.Requirements
+	JobPackages            func() []string
+	JobPython              func() *execution.Python
+	WorkspaceSnapshots     bool
+	UpdateExecution        func(execution.Requirements) error
+	StageNodeExecution     func(execution.Requirements)
+	StageResolvedExecution func(*template.ResolutionContext, []PackageAdviceStep)
+	PackageAdvicePath      []PackageAdviceStep
+	ContinuationRoute      func(jobworkflow.ExecutionContext, int64) error
+	JobContext             jobworkflow.ExecutionContext
 	ops.ServiceDependencies2
+}
+
+type PackageAdviceStep struct {
+	SequenceIndex int
+	State         string
+}
+
+func (c Context) WithPackageAdviceStep(step PackageAdviceStep) Context {
+	if c.StageResolvedExecution != nil {
+		path := c.PackageAdvicePath
+		c.PackageAdvicePath = append(path[:len(path):len(path)], step)
+	}
+	return c
 }
 
 type CompletionStatus struct {

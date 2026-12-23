@@ -8,6 +8,7 @@ import (
 
 	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/pkg/contextual"
+	"github.com/colony-2/c2j/pkg/execution"
 	"github.com/colony-2/c2j/pkg/jobcontext"
 	"github.com/colony-2/c2j/pkg/jobdbschema"
 	"github.com/colony-2/c2j/pkg/jobref"
@@ -19,6 +20,51 @@ import (
 
 type captureSubmitter struct {
 	job jobdb.SubmitJob
+}
+
+func TestPackageAdviceSubmissionRoundTrip(t *testing.T) {
+	root, err := recipe.LoadRecipeFromString([]byte(`id: literal-submission
+version: "1"
+execution: {packages: ['uv:recipe', 'uv:recipe']}
+sequence: []
+`))
+	require.NoError(t, err)
+	job, err := PrepareRecipeJob(celltest.Context(t.Context()), workflowctl.StartJob{
+		TenantId: "tenant", RecipeName: "literal-submission", Cell: "test", CellRepo: celltest.Repo(""),
+	}, StartRecipeJobOptions{ExecutionRequirements: execution.Requirements{
+		Packages: []string{"uv:job", "nix:nixpkgs#jq", "uv:job"}, Python: &execution.Python{},
+	}}, *root)
+	require.NoError(t, err)
+	raw, err := job.Data.GetData()
+	require.NoError(t, err)
+	var submitted workflowctl.StartJob
+	require.NoError(t, json.Unmarshal(raw, &submitted))
+	require.Equal(t, []string{"uv:job", "nix:nixpkgs#jq", "uv:job"}, submitted.Execution.LiteralPackages.Packages)
+	require.Equal(t, &execution.Python{Dependencies: []string{}}, submitted.Execution.LiteralPackages.Python)
+	metadata := JobMetadataFromStartJob(submitted)
+	require.Nil(t, metadata.Execution.LiteralPackages)
+	require.NotNil(t, submitted.Execution.LiteralPackages)
+	var persisted JobMetadata
+	require.NoError(t, json.Unmarshal(job.Metadata, &persisted))
+	require.Equal(t, metadata, persisted)
+	require.Equal(t, []string{"uv:job", "nix:nixpkgs#jq"}, submitted.Execution.JobRequirements.Packages)
+	artifacts, err := job.Data.GetArtifacts()
+	require.NoError(t, err)
+	require.Len(t, artifacts, 1)
+	encodedRecipe, err := artifacts[0].Bytes(t.Context())
+	require.NoError(t, err)
+	decoded, err := recipe.LoadRecipeFromString(encodedRecipe)
+	require.NoError(t, err)
+	require.Equal(t, []string{"uv:recipe", "uv:recipe"}, decoded.LiteralPackages().Packages)
+	require.Nil(t, decoded.LiteralPackages().Python)
+}
+
+func TestPackageFreeSubmissionOmitsLiteralDeclaration(t *testing.T) {
+	job, err := PrepareRecipeJob(celltest.Context(t.Context()), workflowctl.StartJob{
+		TenantId: "tenant", RecipeName: "package-free", Cell: "test", CellRepo: celltest.Repo(""),
+	}, StartRecipeJobOptions{})
+	require.NoError(t, err)
+	require.NotContains(t, string(job.Data.GetDataOrPanic()), "literal_packages")
 }
 
 func TestStartRecipeJobDoesNotAddTimeouts(t *testing.T) {

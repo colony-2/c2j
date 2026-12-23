@@ -111,19 +111,20 @@ func BuildStartJob(req BuildStartJobRequest) (workflowctl.StartJob, error) {
 		availableAt = &instant
 	}
 	return workflowctl.StartJob{
-		AvailableAt:  availableAt,
-		Cell:         cellName,
-		CellRepo:     cellRepo,
-		Dependencies: append([]jobdb.Dependency(nil), req.Dependencies...),
-		Execution:    &initial,
-		TenantId:     tenantID,
-		JobID:        strings.TrimSpace(req.JobID),
-		RecipeName:   recipeName,
-		Config:       req.Config,
-		Inputs:       req.Inputs,
-		Artifacts:    append([]jobdb.Artifact(nil), req.Artifacts...),
-		ArtifactRefs: append([]recipeartifacts.Ref(nil), req.ArtifactRefs...),
-		Parent:       cloneParent(req.Parent),
+		AvailableAt:     availableAt,
+		Cell:            cellName,
+		CellRepo:        cellRepo,
+		Dependencies:    append([]jobdb.Dependency(nil), req.Dependencies...),
+		Execution:       &initial,
+		LiteralPackages: execution.LiteralPackages(req.ExecutionRequirements),
+		TenantId:        tenantID,
+		JobID:           strings.TrimSpace(req.JobID),
+		RecipeName:      recipeName,
+		Config:          req.Config,
+		Inputs:          req.Inputs,
+		Artifacts:       append([]jobdb.Artifact(nil), req.Artifacts...),
+		ArtifactRefs:    append([]recipeartifacts.Ref(nil), req.ArtifactRefs...),
+		Parent:          cloneParent(req.Parent),
 		JobContext: contextual.JobContext{
 			CellResolution: req.Target.CellResolution,
 			Workflow: contextual.WorkflowContext{

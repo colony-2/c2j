@@ -12,11 +12,42 @@ import (
 	"github.com/colony-2/c2j/internal/celltest"
 	"github.com/colony-2/c2j/pkg/git/gitstate"
 	coreops "github.com/colony-2/c2j/pkg/ops"
+	"github.com/colony-2/c2j/pkg/ops/process"
 	"github.com/colony-2/c2j/pkg/toolenv"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	jobworkflow "github.com/colony-2/jobdb/pkg/workflow"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSharedPackageSetupIgnoresPreinstalledReport(t *testing.T) {
+	for _, report := range []string{"", `["uv:authorized-probe==1"]`} {
+		t.Run(report, func(t *testing.T) {
+			bin := t.TempDir()
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("PULSE_PREINSTALLED_PACKAGES", report)
+			t.Setenv("C2J_TOOL_CACHE_DIR", t.TempDir())
+			shim := `#!/bin/sh
+set -eu
+test "$*" = 'tool install -- authorized-probe==1'
+mkdir -p "$UV_TOOL_BIN_DIR"
+printf '#!/bin/sh\nprintf "locally installed\\n"\n' > "$UV_TOOL_BIN_DIR/authorized-probe"
+chmod +x "$UV_TOOL_BIN_DIR/authorized-probe"
+`
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "uv"), []byte(shim), 0700))
+			ctx := celltest.Context(t.Context())
+			root := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(root, ".c2"), 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(root, ".c2/config.yaml"), []byte("packages: ['uv:authorized-probe==1']\n"), 0600))
+			var invocation ActivityInvocationRequest
+			require.NoError(t, InstallWorkspaceInvocation(ctx, &invocation, ToolSetupRequest{}, root, PrepareTools))
+			require.True(t, invocation.Setup.Environment.Ready())
+			require.Equal(t, "prepared", invocation.Setup.Diagnostics.Tools[0].Outcome)
+			out, _, err := process.ExecuteProcess(invocation.Setup.Environment.Bind(ctx), process.RunRequest{Command: []string{"authorized-probe"}})
+			require.NoError(t, err)
+			require.Equal(t, "locally installed\n", string(out))
+		})
+	}
+}
 
 func TestRepositoryPackageScopePrecedesExistingScopes(t *testing.T) {
 	root := t.TempDir()

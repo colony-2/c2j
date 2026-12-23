@@ -86,6 +86,11 @@ func JobMetadataFromStartJob(startJob workflowctl.StartJob) JobMetadata {
 		RecipeName:  startJob.RecipeName,
 		GitRef:      startJob.GitRef,
 	}
+	if startJob.Execution != nil && startJob.Execution.LiteralPackages != nil {
+		scheduling := *startJob.Execution
+		scheduling.LiteralPackages = nil
+		meta.Execution = &scheduling
+	}
 	// Index only submitted text. Secret references remain in the input payload
 	// and are never resolved for metadata. Marked embedded inputs are validated
 	// and converted to references before this function is called.
@@ -255,6 +260,12 @@ func prepareRecipeJob(ctx context.Context, startJob workflowctl.StartJob, opts S
 		}
 		initial = *startJob.Execution
 	}
+	if startJob.LiteralPackages == nil && startJob.Execution != nil {
+		startJob.LiteralPackages = execution.AppendLiteralPackages(nil, startJob.Execution.LiteralPackages)
+	}
+	if startJob.LiteralPackages != nil || startJob.Execution == nil || execution.LiteralPackages(startJob.Execution.JobRequirements) == nil {
+		startJob.LiteralPackages = execution.AppendLiteralPackages(startJob.LiteralPackages, execution.LiteralPackages(opts.ExecutionRequirements))
+	}
 	initial, err = execution.Initial(nil, false, execution.Overlay(initial.JobRequirements, opts.ExecutionRequirements))
 	if err != nil {
 		return jobdb.SubmitJob{}, err
@@ -301,6 +312,9 @@ func prepareRecipeJob(ctx context.Context, startJob workflowctl.StartJob, opts S
 
 	payload := startJob
 	payload.Artifacts = nil
+	inputExecution := initial
+	inputExecution.LiteralPackages = startJob.LiteralPackages
+	payload.Execution = &inputExecution
 	inputData, err := jobdb.NewTaskData(payload, artifacts...)
 
 	if err != nil {
